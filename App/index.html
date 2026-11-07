@@ -10,9 +10,24 @@
 </head>
 <body>
   <h1>Yokaze</h1>
-  <button id="connectButton">Connect to device</button>
-  <p id="status">Not connected</p>
-  <p id="cloudStatus">Cloud: connecting...</p>
-  <pre id="output">No readings yet</pre>
+
+  <!-- login: shown until the app is connected to the cloud -->
+  <section id="loginSection">
+    <p>Log in to the Yokaze cloud</p>
+    <input id="usernameInput" type="text" placeholder="Username" value="app" autocomplete="username">
+    <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password">
+    <label><input id="rememberInput" type="checkbox" checked> Remember on this device</label>
+    <button id="loginButton">Log in</button>
+    <p id="loginMessage"></p>
+  </section>
+
+  <!-- main app: shown once logged in -->
+  <section id="appSection" hidden>
+    <button id="connectButton">Connect to device</button>
+    <button id="logoutButton">Log out</button>
+    <p id="status">Not connected</p>
+    <p id="cloudStatus">Cloud: connecting...</p>
+    <pre id="output">No readings yet</pre>
+  </section>
 </body>
 </html>

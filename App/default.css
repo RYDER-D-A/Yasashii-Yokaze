@@ -21,3 +21,20 @@ pre {
   padding: 12px;
   border-radius: 8px;
 }
+
+/* login boxes */
+input[type="text"], input[type="password"] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 1rem;
+  padding: 10px;
+  margin-bottom: 10px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+}
+
+label {
+  display: block;
+  margin-bottom: 12px;
+}
