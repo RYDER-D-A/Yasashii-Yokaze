@@ -6,6 +6,7 @@
   <title>Yokaze</title>
   <link rel="stylesheet" href="default.css">
   <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="main.js" defer></script>
 </head>
 <body>
@@ -27,6 +28,40 @@
     <button id="logoutButton">Log out</button>
     <p id="status">Not connected</p>
     <p id="cloudStatus">Cloud: connecting...</p>
+
+    <!-- context: tap whenever the situation changes -->
+    <h2>What's happening?</h2>
+    <div id="contextButtons"></div>
+    <input id="noteInput" type="text" placeholder="Optional note, e.g. door open, AC on high">
+    <p id="contextStatus">Current: not set</p>
+
+    <!-- history graph -->
+    <h2>History</h2>
+    <div id="rangeButtons">
+      <button data-hours="1">1 h</button>
+      <button data-hours="12" class="active">12 h</button>
+      <button data-hours="24">24 h</button>
+      <button data-hours="168">7 days</button>
+    </div>
+    <select id="metricSelect">
+      <option value="co2">CO2 (ppm)</option>
+      <option value="pm25">PM2.5 (µg/m³)</option>
+      <option value="pm10">PM10 (µg/m³)</option>
+      <option value="pm1">PM1 (µg/m³)</option>
+      <option value="temp">Temperature (°C)</option>
+      <option value="rh">Humidity (%)</option>
+      <option value="pressure">Pressure (hPa)</option>
+      <option value="voc">VOC index</option>
+      <option value="nox">NOx index</option>
+    </select>
+    <label><input id="showOutdoorInput" type="checkbox" checked> Show outdoor line</label>
+    <p id="outdoorNow">Outdoor: loading...</p>
+    <div class="chartBox"><canvas id="historyChart"></canvas></div>
+    <p id="historyStatus"></p>
+    <ul id="contextList"></ul>
+
+    <!-- latest reading -->
+    <h2>Latest reading</h2>
     <pre id="output">No readings yet</pre>
   </section>
 </body>

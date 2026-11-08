@@ -3,24 +3,45 @@ const SERVICE_UUID = "a7f3c2d0-5b1e-4c8a-9f2d-1e6b3c4d5e01";
 const READING_UUID = "a7f3c2d0-5b1e-4c8a-9f2d-1e6b3c4d5e02";
 const TIME_UUID    = "a7f3c2d0-5b1e-4c8a-9f2d-1e6b3c4d5e03";
 
-// your own broker, through Caddy's secure connection (must match subscriber.py's topic)
-const BROKER_URL = "wss://yokaze.spaincentral.cloudapp.azure.com/mqtt";
-const TOPIC      = "yokaze-aidan/device1/readings";
+// your own broker, through Caddy's secure connection (topics must match subscriber.py)
+const BROKER_URL    = "wss://yokaze.spaincentral.cloudapp.azure.com/mqtt";
+const TOPIC         = "yokaze-aidan/device1/readings";
+const CONTEXT_TOPIC = "yokaze-aidan/device1/context";
+
+// the situations you can label; edit this list to add or rename them
+const CONTEXTS = ["At desk", "Sleeping", "Cooking", "Lecture", "Commute", "Outdoors", "Room empty", "Other"];
+
+// device values that Open-Meteo also provides, so they can be compared on the graph
+const OUTDOOR_MATCH = { pm25: "pm25", pm10: "pm10", temp: "temp", rh: "rh", pressure: "pressure" };
 
 // the parts of the page we'll update
-const loginSection  = document.getElementById("loginSection");
-const appSection    = document.getElementById("appSection");
-const usernameInput = document.getElementById("usernameInput");
-const passwordInput = document.getElementById("passwordInput");
-const rememberInput = document.getElementById("rememberInput");
-const loginMessage  = document.getElementById("loginMessage");
-const statusText    = document.getElementById("status");
-const cloudStatus   = document.getElementById("cloudStatus");
-const output        = document.getElementById("output");
+const loginSection     = document.getElementById("loginSection");
+const appSection       = document.getElementById("appSection");
+const usernameInput    = document.getElementById("usernameInput");
+const passwordInput    = document.getElementById("passwordInput");
+const rememberInput    = document.getElementById("rememberInput");
+const loginMessage     = document.getElementById("loginMessage");
+const statusText       = document.getElementById("status");
+const cloudStatus      = document.getElementById("cloudStatus");
+const contextButtons   = document.getElementById("contextButtons");
+const noteInput        = document.getElementById("noteInput");
+const contextStatus    = document.getElementById("contextStatus");
+const rangeButtons     = document.getElementById("rangeButtons");
+const metricSelect     = document.getElementById("metricSelect");
+const showOutdoorInput = document.getElementById("showOutdoorInput");
+const outdoorNow       = document.getElementById("outdoorNow");
+const historyStatus    = document.getElementById("historyStatus");
+const contextList      = document.getElementById("contextList");
+const output           = document.getElementById("output");
 
 let cloud = null;              // the MQTT connection, created when you log in
+let loginUser = null;          // the login, kept while logged in so the API can be asked for data
+let loginPass = null;
 let deviceConnected = false;   // true while this page is connected to the device over Bluetooth
 let latestShown = 0;           // timestamp of the newest reading shown, so older ones don't replace it
+let historyHours = 12;         // the time range the graph is showing
+let historyChart = null;       // the Chart.js graph, once it's been drawn
+let historyTimer = null;       // refreshes the graph every minute
 
 // shows a reading on the page, but only if it's newer than the one already shown
 function showReading(reading, source) {
@@ -54,10 +75,17 @@ function connectCloud(username, password) {
       localStorage.removeItem("yokazeUser");
       localStorage.removeItem("yokazePass");
     }
+    loginUser = username;   // keep the login for API requests while the page is open
+    loginPass = password;
+
     loginMessage.textContent = "";
     showApp(true);
     cloudStatus.textContent = "Cloud: connected";
     cloud.subscribe(TOPIC);   // listen for readings forwarded by any gateway (this page or another)
+
+    // draw the graph now, then refresh it every minute
+    loadHistory();
+    if (!historyTimer) historyTimer = setInterval(loadHistory, 60000);
   });
 
   cloud.on("offline", () => { cloudStatus.textContent = "Cloud: offline"; });
@@ -78,6 +106,7 @@ function connectCloud(username, password) {
 
   // runs automatically when a reading arrives from the cloud
   cloud.on("message", (topic, message) => {
+    if (topic !== TOPIC) return;   // only readings are shown here
     if (deviceConnected) return;   // this page has the device itself, so its readings are already shown
     const reading = JSON.parse(message.toString());
     showReading(reading, "cloud");
@@ -98,6 +127,10 @@ document.getElementById("loginButton").addEventListener("click", () => {
 document.getElementById("logoutButton").addEventListener("click", () => {
   if (cloud) cloud.end(true);   // close the connection to the broker
   cloud = null;
+  loginUser = null;
+  loginPass = null;
+  clearInterval(historyTimer);  // stop refreshing the graph
+  historyTimer = null;
   localStorage.removeItem("yokazeUser");   // forget the saved login on this device
   localStorage.removeItem("yokazePass");
   passwordInput.value = "";
@@ -109,6 +142,201 @@ const savedUser = localStorage.getItem("yokazeUser");
 const savedPass = localStorage.getItem("yokazePass");
 if (savedUser && savedPass) {
   connectCloud(savedUser, savedPass);
+}
+
+//_________________History (API)________________
+// asks the API for data, sending the login with the request
+async function apiGet(path) {
+  const response = await fetch(path, {
+    headers: { Authorization: "Basic " + btoa(loginUser + ":" + loginPass) }
+  });
+  if (!response.ok) throw new Error("API error " + response.status);
+  return response.json();
+}
+
+// turns a timestamp into a short label for the graph's time axis
+function timeLabel(timestamp) {
+  const date = new Date(timestamp * 1000);
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (historyHours <= 24) return time;
+  return date.toLocaleDateString([], { weekday: "short" }) + " " + time;   // e.g. "Mon 14:30"
+}
+
+// shows the latest outdoor values in one line above the graph
+function showOutdoorNow(outdoor) {
+  if (outdoor.length === 0) {
+    outdoorNow.textContent = "Outdoor: no data yet";
+    return;
+  }
+  const latest = outdoor[outdoor.length - 1];
+  const hour = new Date(latest.timestamp * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  outdoorNow.textContent =
+    "Outdoor (" + hour + "): PM2.5 " + latest.pm25 + " µg/m³, PM10 " + latest.pm10 +
+    " µg/m³, NO2 " + latest.no2 + " µg/m³, ozone " + latest.o3 + " µg/m³, " +
+    latest.temp + " °C, " + latest.rh + "% humidity";
+}
+
+// fetches the history for the chosen time range and draws the graph
+async function loadHistory() {
+  if (!loginUser) return;
+  historyStatus.textContent = "Loading...";
+
+  // outdoor data (hourly); if it isn't available, carry on without it
+  let outdoor = [];
+  try {
+    outdoor = await apiGet("/api/outdoor?hours=" + historyHours);
+  } catch (error) {
+    outdoor = [];
+  }
+  showOutdoorNow(outdoor);
+
+  try {
+    const history = await apiGet("/api/history?hours=" + historyHours);
+    const metric = metricSelect.value;
+    const outdoorColumn = OUTDOOR_MATCH[metric];   // undefined for CO2, VOC and NOx (no outdoor equivalent)
+    const gapLimit = history.bucket_seconds * 3;   // a jump bigger than this counts as missing data
+
+    // build the labels and both lines, inserting a break wherever indoor data is missing
+    const labels = [];
+    const values = [];
+    const outdoorValues = [];
+    let previous = null;
+    let o = 0;   // position in the outdoor list
+    for (const reading of history.readings) {
+      if (previous !== null && reading.timestamp - previous > gapLimit) {
+        labels.push("");
+        values.push(null);          // null makes Chart.js break the line instead of joining across the gap
+        outdoorValues.push(null);
+      }
+
+      // move along the outdoor list to the latest hour at or before this reading
+      while (o + 1 < outdoor.length && outdoor[o + 1].timestamp <= reading.timestamp) o++;
+      const hour = outdoor[o];
+      const hasOutdoor = outdoorColumn && hour && hour.timestamp <= reading.timestamp;
+
+      labels.push(timeLabel(reading.timestamp));
+      values.push(reading[metric]);
+      outdoorValues.push(hasOutdoor ? hour[outdoorColumn] : null);
+      previous = reading.timestamp;
+    }
+
+    // the indoor line, plus the outdoor line if it's switched on and this value has an outdoor equivalent
+    const datasets = [{
+      label: "Indoor (Yokaze)",
+      data: values,
+      pointRadius: 0,    // no dots, just the line
+      borderWidth: 2,
+      spanGaps: false    // leave gaps where data is missing
+    }];
+    if (showOutdoorInput.checked && outdoorColumn && outdoor.length > 0) {
+      datasets.push({
+        label: "Outdoor (modelled, hourly)",
+        data: outdoorValues,
+        pointRadius: 0,
+        borderWidth: 2,
+        borderDash: [6, 4],   // dashed, so it's clearly a different kind of data
+        stepped: true,        // flat steps: one value per hour
+        spanGaps: false
+      });
+    }
+
+    // replace the old graph with a new one
+    if (historyChart) historyChart.destroy();
+    historyChart = new Chart(document.getElementById("historyChart"), {
+      type: "line",
+      data: { labels: labels, datasets: datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,   // fill the chartBox's height
+        animation: false,
+        scales: { x: { ticks: { maxTicksLimit: 6 } } },   // at most 6 time labels, so they don't overlap
+        plugins: { legend: { display: datasets.length > 1 } }   // show the key only when there are two lines
+      }
+    });
+
+    historyStatus.textContent =
+      history.readings.length + " points (" + history.bucket_seconds + " s averages)";
+  } catch (error) {
+    historyStatus.textContent = "Couldn't load history: " + error.message;
+  }
+
+  // context labels for the same time range, listed under the graph
+  try {
+    const labels = await apiGet("/api/context?hours=" + historyHours);
+    contextList.innerHTML = "";
+    for (const label of labels) {
+      const item = document.createElement("li");
+      const when = new Date(label.timestamp * 1000).toLocaleString([], {
+        weekday: "short", hour: "2-digit", minute: "2-digit"
+      });
+      item.textContent = when + " – " + label.context + (label.note ? " (" + label.note + ")" : "");
+      contextList.appendChild(item);
+    }
+  } catch (error) {
+    contextList.innerHTML = "";   // no context labels yet: just show nothing
+  }
+}
+
+// range buttons: change the time range and redraw
+for (const button of rangeButtons.children) {
+  button.addEventListener("click", () => {
+    historyHours = Number(button.dataset.hours);
+    for (const other of rangeButtons.children) other.classList.toggle("active", other === button);
+    loadHistory();
+  });
+}
+
+// metric dropdown: redraw for the chosen value
+metricSelect.addEventListener("change", loadHistory);
+
+// outdoor tick box: remember the choice on this device and redraw
+showOutdoorInput.checked = localStorage.getItem("yokazeShowOutdoor") !== "false";
+showOutdoorInput.addEventListener("change", () => {
+  localStorage.setItem("yokazeShowOutdoor", showOutdoorInput.checked);
+  loadHistory();
+});
+
+//_________________Context labels_______________
+// highlights the button for the current context
+function highlightContext(label) {
+  for (const button of contextButtons.children) {
+    button.classList.toggle("active", button.textContent === label);
+  }
+}
+
+// sends a new context label to the cloud, where subscriber.py saves it
+function setContext(label) {
+  if (!cloud || !cloud.connected) {
+    contextStatus.textContent = "Not saved: cloud offline";
+    return;
+  }
+  const message = {
+    timestamp: Math.floor(Date.now() / 1000),   // when the situation changed
+    context: label,
+    note: noteInput.value.trim()                 // optional extra detail
+  };
+  cloud.publish(CONTEXT_TOPIC, JSON.stringify(message), { qos: 1 });   // qos 1: the broker confirms it arrived
+
+  localStorage.setItem("yokazeContext", label);
+  localStorage.setItem("yokazeContextTime", new Date().toLocaleTimeString());
+  contextStatus.textContent = "Current: " + label + " (since " + new Date().toLocaleTimeString() + ")";
+  noteInput.value = "";
+  highlightContext(label);
+}
+
+// create one button for each context in the list
+for (const label of CONTEXTS) {
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.addEventListener("click", () => setContext(label));
+  contextButtons.appendChild(button);
+}
+
+// show the last context chosen on this device, if any
+const savedContext = localStorage.getItem("yokazeContext");
+if (savedContext) {
+  contextStatus.textContent = "Current: " + savedContext + " (since " + localStorage.getItem("yokazeContextTime") + ")";
+  highlightContext(savedContext);
 }
 
 //_________________Device (Bluetooth)___________

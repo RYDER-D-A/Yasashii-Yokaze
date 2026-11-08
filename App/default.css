@@ -38,3 +38,45 @@ label {
   display: block;
   margin-bottom: 12px;
 }
+
+
+/* context buttons */
+#contextButtons {
+  display: flex;
+  flex-wrap: wrap;   /* wrap onto new lines on narrow phone screens */
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* the currently selected context */
+button.active {
+  background: #2b6cb0;
+  color: white;
+}
+
+/* range buttons above the graph */
+#rangeButtons {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* the metric dropdown */
+select {
+  font-size: 1rem;
+  padding: 8px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+/* the graph needs a box with a fixed height to fill */
+.chartBox {
+  position: relative;
+  height: 260px;
+}
+
+/* context labels under the graph */
+#contextList {
+  padding-left: 18px;
+  font-size: 0.9rem;
+}
