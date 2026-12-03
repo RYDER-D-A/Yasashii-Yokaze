@@ -8,6 +8,7 @@
   <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="main.js" defer></script>
+  <script src="ventilation.js" defer></script>
 </head>
 <body>
   <h1>Yokaze</h1>
@@ -59,7 +60,15 @@
     <div class="chartBox"><canvas id="historyChart"></canvas></div>
     <p id="historyStatus"></p>
     <ul id="contextList"></ul>
-
+    <!-- ventilation: how quickly the room clears -->
+    <!-- air status: is the air poor now, and how long until it's normal -->
+    <h2>Air status</h2>
+    <p id="statusHeadline">Loading...</p>
+    <p id="statusDetail"></p>
+    <details>
+      <summary id="decaySummary">How this is calculated</summary>
+      <ul id="ventilationList"></ul>
+    </details>
     <!-- latest reading -->
     <h2>Latest reading</h2>
     <pre id="output">No readings yet</pre>

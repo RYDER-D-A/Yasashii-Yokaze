@@ -2,6 +2,8 @@ import hmac      # compares passwords safely
 import os        # reads the password from the server's environment
 import sqlite3   # built-in database library
 import time      # current time, to work out "the last N hours"
+import analysis  # ventilation and prediction functions (Cloud/analysis.py)
+import json
 from flask import Flask, jsonify, request   # Flask: turns Python functions into web addresses
 
 API_USER = "app"                            # same login as the app uses for the broker
@@ -92,3 +94,35 @@ def outdoor():
     ).fetchall()
     db.close()
     return jsonify([dict(row) for row in rows])
+
+
+# how quickly the room clears: fits every CO2 decay in the last N days
+# learned at most once an hour from the last 14 days: how fast the room clears and what's usual
+calibration_cache = {"time": 0, "value": None}
+
+def get_calibration():
+    if calibration_cache["value"] is None or time.time() - calibration_cache["time"] > 3600:
+        minutes = analysis.load_minutes(DB_PATH, since=int(time.time() - 14 * 86400))
+        calibration_cache["value"] = analysis.calibrate(minutes["co2"])
+        calibration_cache["time"] = time.time()
+    return calibration_cache["value"]
+
+# is the air poor right now, and how long until it's back to normal if the room is left empty?
+@app.get("/api/status")
+def status():
+    calibration = get_calibration()
+
+    # the average CO2 over the last 5 minutes
+    db = get_db()
+    row = db.execute(
+        "SELECT AVG(co2) AS co2 FROM readings WHERE timestamp >= ?", (int(time.time()) - 300,)
+    ).fetchone()
+    db.close()
+
+    tau = calibration["tau_min"]
+    return jsonify({
+        "current": analysis.co2_status(row["co2"], calibration) if row["co2"] is not None else None,
+        "tau_min": round(tau, 1) if tau is not None else None,
+        "air_changes_per_hour": round(60 / tau, 2) if tau is not None else None,
+        "decays": json.loads(calibration["decays"].to_json(orient="records")),
+    })
