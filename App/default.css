@@ -97,3 +97,15 @@ select {
   padding: 6px 4px;
   border-bottom: 1px solid #e2e2e2;
 }
+/* correlation table */
+#corrTable {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-top: 12px;
+}
+#corrTable td {
+  padding: 6px;
+  text-align: center;
+  border: 1px solid #e2e2e2;
+  min-width: 44px;
+}

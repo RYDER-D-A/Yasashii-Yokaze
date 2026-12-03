@@ -1,24 +1,30 @@
-import os                            # finds the folder this file is in
-import sqlite3                       # built-in database library
-import numpy as np                   # maths on arrays (logs, straight-line fits)
-import pandas as pd                  # tables of data
-from scipy import signal             # signal processing (spectra, filters)
-from scipy.optimize import curve_fit # fits a curve to data
-from statsmodels.tsa.stattools import acf as sm_acf  # autocorrelation
 
+import os                            # finds the folder this file is in
+import io                            # somewhere to send unwanted printed output
+import contextlib                    # lets us silence printed output
+import sqlite3                       # built-in database library
+import numpy as np                   # maths on arrays (logs, cumulative sums)
+import pandas as pd                  # tables of data
+from scipy import signal             # signal processing (spectra)
+from scipy import stats              # statistical tests (ANOVA, Kruskal-Wallis)
+from scipy.optimize import curve_fit # fits a curve to data
+from statsmodels.tsa.stattools import acf, grangercausalitytests   # autocorrelation, Granger causality
+ 
+ 
 # the database next to this file, so it works on the server and the laptop
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readings.db")
 METRICS = ["pm1", "pm25", "pm10", "co2", "temp", "rh", "pressure", "voc", "nox"]
-
+ 
 #_________________Loading______________________
-
-# load every reading from the database into a pandas table, indexed by time
+ 
+# load every raw reading (1 per second) into a pandas table, indexed by time
 def load_readings(db_path=DB_PATH):
-    db = sqlite3.connect(db_path)
+    db = sqlite3.connect(db_path, timeout=30)
     df = pd.read_sql("SELECT * FROM readings", db)
-    df["time"] = pd.to_datetime(df["timestamp"], unit="s")  # seconds -> real dates
+    db.close()
+    df["time"] = pd.to_datetime(df["timestamp"], unit="s")   # seconds -> real dates
     return df.set_index("time").drop(columns="timestamp")
-
+ 
 # load 1-minute averages since a given time; the database does the averaging, so it stays fast
 def load_minutes(db_path=DB_PATH, since=0):
     db = sqlite3.connect(db_path, timeout=30)
@@ -32,47 +38,15 @@ def load_minutes(db_path=DB_PATH, since=0):
     df["time"] = pd.to_datetime(df["t"], unit="s")
     df = df.set_index("time").drop(columns="t")
     return df.asfreq("1min")   # one row per minute; missing minutes become empty (NaN)
-
+ 
 #_________________Filters______________________
-
+ 
 # remove one-off glitches: replace each value with the median of its neighbours
 def median_filter(series, window=5):
     return series.rolling(window, center=True, min_periods=3).median()
-
-# moving average: simple low-pass smoothing
-def moving_average(series, window=60):
-    return series.rolling(window, center=True).mean()
-
-# proper low-pass filter: keeps changes slower than cutoff_hz, removes faster ones
-def lowpass(series, cutoff_hz, fs=1.0, order=4):
-    b, a = signal.butter(order, cutoff_hz, fs=fs)   # design the filter
-    filtered = signal.filtfilt(b, a, series)        # apply it forwards and backwards (no delay)
-    return pd.Series(filtered, index=series.index)
-
-# average down to a slower rate, e.g. "1min" or "1h"
-def downsample(df, rule="1min"):
-    return df.resample(rule).mean()
-
-#_________________Analysis_____________________
-
-# mean, min, max, standard deviation, median (50%) etc. for every metric
-def summary(df):
-    return df.describe()
-
-# how strongly each pair of metrics moves together (-1 to +1)
-def correlation_matrix(df):
-    return df.corr()
-
-# power spectral density: which frequencies the signal contains
-def psd(series, fs=1.0):
-    freqs, power = signal.welch(series, fs=fs)
-    return freqs, power
-
-# autocorrelation: how similar the signal is to itself after a time shift
-def acf(series, max_lag=60):
-    return sm_acf(series, nlags=max_lag)
+ 
 #_________________Signal check_________________
-
+ 
 # is 1 reading a second fast enough? and how long does the signal "remember" itself?
 # raw: 1-second readings of one value (a few hours or more)
 # per_minute: 1-minute averages of the same value over several days (for the autocorrelation)
@@ -80,8 +54,8 @@ def signal_check(raw, per_minute):
     seconds = raw.groupby(level=0).mean().asfreq("1s")      # exactly one value per second
     repeats = float((seconds.diff() == 0).mean())            # share of readings identical to the one before
     seconds = seconds.interpolate(limit=10).dropna()         # fill tiny gaps only
-
-    # PSD with Welch's method (Hann window by default, which limits spectral leakage)
+ 
+    # power spectral density with Welch's method (Hann window by default, which limits spectral leakage)
     freqs, power = signal.welch(signal.detrend(seconds.values), fs=1.0,
                                 nperseg=min(4096, len(seconds)))
     share = np.cumsum(power) / power.sum()                   # share of the variation below each frequency
@@ -89,16 +63,16 @@ def signal_check(raw, per_minute):
     f999 = float(freqs[np.searchsorted(share, 0.999)])
     needed_hz = 2 * f99                                      # Nyquist: at least twice the highest frequency that matters
     strict_hz = 2 * f999                                     # stricter version, keeping 99.9% of the variation
-
+ 
     # thin the spectrum to about 200 points, evenly spaced on a log scale, for plotting
     keep = np.unique(np.geomspace(1, len(freqs) - 1, 200).astype(int))
-
+ 
     # autocorrelation of 1-minute data over 24 hours
     minutes = per_minute.interpolate(limit=30)
     lags = min(24 * 60, len(minutes.dropna()) // 2)
-    corr = sm_acf(minutes, nlags=lags, missing="conservative")
+    corr = acf(minutes, nlags=lags, missing="conservative")
     below = np.where(corr < 0.5)[0]
-
+ 
     return {
         "psd_freq_hz": [float(f) for f in freqs[keep]],
         "psd_power": [float(p) for p in power[keep]],
@@ -115,24 +89,91 @@ def signal_check(raw, per_minute):
         "half_memory_min": int(below[0]) if len(below) else None,       # lag where correlation drops below 0.5
         "acf_24h": float(corr[1440]) if lags >= 1440 else None,         # similarity to the same time yesterday
     }
-# does the past of x help predict y?
-def granger(df, x, y, max_lag=10):
-    pass  # TODO
-
+ 
+#_________________Indoor vs outdoor____________
+ 
+# does the past of x help predict y? returns the p-value for each lag (small = yes)
+# uses hour-to-hour changes, because Granger's test needs data without long-term drift
+def granger(df, x, y, max_lag=6):
+    changes = df[[y, x]].diff().dropna()               # column order: the one predicted first
+    with contextlib.redirect_stdout(io.StringIO()):    # some statsmodels versions print every step
+        results = grangercausalitytests(changes, maxlag=max_lag)
+    return [float(results[lag][0]["ssr_ftest"][1]) for lag in range(1, max_lag + 1)]
+ 
+# compares one indoor value with the same value outdoors, hour by hour
+# indoor and outdoor are hourly series (outdoor comes from Open-Meteo)
+def indoor_outdoor(indoor, outdoor, max_lag=12):
+    both = pd.DataFrame({"indoor": indoor, "outdoor": outdoor}).dropna()   # hours with both
+    # correlation when outdoor is shifted 0, 1, 2... hours earlier (does indoor follow outdoor?)
+    cross = [both["indoor"].corr(both["outdoor"].shift(lag)) for lag in range(max_lag + 1)]
+    best = int(np.nanargmax(cross))
+    return {
+        "hours": len(both),
+        "ratio": float((both["indoor"] / both["outdoor"]).median()),   # typical indoor / outdoor
+        "correlation": float(cross[0]),
+        "cross_lags_h": list(range(max_lag + 1)),
+        "cross": [float(c) for c in cross],
+        "best_lag_h": best,
+        "best_correlation": float(cross[best]),
+        "granger_out_to_in": granger(both, "outdoor", "indoor"),   # does outdoor help predict indoor?
+        "granger_in_to_out": granger(both, "indoor", "outdoor"),   # the reverse, as a sanity check
+        "points": [[float(o), float(i)] for o, i in zip(both["outdoor"], both["indoor"])],
+    }
+ 
+#_________________Patterns_____________________
+ 
+# the four parts of the day used for the time-of-day comparison
+DAY_PARTS = ["night", "morning", "afternoon", "evening"]   # 0-6, 6-12, 12-18, 18-24 h
+PATTERN_METRICS = ["pm25", "pm10", "co2", "temp", "rh", "voc", "nox"]
+ 
+# patterns over the day and between measurements; hourly is a table of hourly averages
+def patterns(hourly, metric):
+    values = hourly[metric].dropna()
+    hours = values.index.hour
+ 
+    # one-way ANOVA: do the four parts of the day have different averages?
+    part = pd.cut(hours, [0, 6, 12, 18, 24], right=False, labels=DAY_PARTS)
+    groups = [values[part == name].to_numpy() for name in DAY_PARTS]
+    f_stat, p_anova = stats.f_oneway(*groups)
+    _, p_kruskal = stats.kruskal(*groups)        # the same question without assuming normal data
+    # eta squared: share of all the variation explained by time of day (0 to 1)
+    eta2 = sum(len(g) * (g.mean() - values.mean()) ** 2 for g in groups) / ((values - values.mean()) ** 2).sum()
+ 
+    profile = values.groupby(hours).mean()       # average for each hour of the day
+    weekend = values.index.dayofweek >= 5
+    corr = hourly[PATTERN_METRICS].corr()        # how strongly each pair moves together (-1 to +1)
+ 
+    return {
+        "hours_used": len(values),
+        "profile_hour": [int(h) for h in profile.index],
+        "profile": [float(v) for v in profile.values],
+        "peak_hour": int(profile.idxmax()),
+        "low_hour": int(profile.idxmin()),
+        "part_means": {name: float(g.mean()) for name, g in zip(DAY_PARTS, groups)},
+        "anova_f": float(f_stat),
+        "anova_p": float(p_anova),
+        "kruskal_p": float(p_kruskal),
+        "eta2": float(eta2),
+        "weekday_mean": float(values[~weekend].mean()),
+        "weekend_mean": float(values[weekend].mean()),
+        "corr_names": PATTERN_METRICS,
+        "corr": [[round(float(c), 2) for c in row] for row in corr.values],
+    }
+ 
 #_________________Ventilation__________________
-
+ 
 # the shape CO2 follows when a room empties: it falls towards a background level
 # background + (start - background) * e^(-t / tau)
 def decay_curve(t, background, start, tau):
     return background + (start - background) * np.exp(-t / tau)
-
+ 
 # finds every time CO2 fell steadily (the room emptying) and measures how fast it cleared
 # co2 must be 1-minute data; returns one row per decay, with its time constant tau in minutes
 def find_decays(co2, min_minutes=45, min_drop=150, min_fit=0.98):
     smooth = median_filter(co2)                                  # remove one-off glitches
     falling = smooth.diff().rolling(10, min_periods=5).mean() < -1.0   # falling > 1 ppm/min over 10 min
     runs = (falling != falling.shift()).cumsum()                 # number each run of falling / not falling
-
+ 
     decays = []
     for _, run in falling.groupby(runs):
         if not run.iloc[0]:
@@ -147,7 +188,7 @@ def find_decays(co2, min_minutes=45, min_drop=150, min_fit=0.98):
         drop = segment.iloc[0] - segment.iloc[-1]
         if len(segment) < min_minutes or drop < min_drop:
             continue                                             # too short or too small to fit reliably
-
+ 
         t = (segment.index - segment.index[0]).total_seconds().to_numpy() / 60   # minutes since the peak
         try:
             (background, start, tau), _ = curve_fit(
@@ -156,13 +197,13 @@ def find_decays(co2, min_minutes=45, min_drop=150, min_fit=0.98):
                 bounds=([300, 0, 2], [segment.min(), 3000, 600]))    # sensible limits
         except RuntimeError:
             continue                                             # the fit didn't converge
-
+ 
         # R² (0 to 1): how well the curve matches the data
         fitted = decay_curve(t, background, start, tau)
         r2 = 1 - ((segment.values - fitted) ** 2).sum() / ((segment.values - segment.mean()) ** 2).sum()
         if r2 < min_fit:
             continue                                             # not a clean decay (e.g. someone came back)
-
+ 
         decays.append({
             "start": int(segment.index[0].timestamp()),
             "minutes": len(segment),
@@ -173,21 +214,7 @@ def find_decays(co2, min_minutes=45, min_drop=150, min_fit=0.98):
             "r2": round(float(r2), 3),
         })
     return pd.DataFrame(decays)
-
-#_________________Predictions__________________
-
-# minutes until a rising value reaches the threshold (straight line through the last 15 minutes)
-def time_until_worse(series, threshold, window=15):
-    recent = series.dropna().iloc[-window:]
-    if len(recent) < window // 2:
-        return None                                              # not enough recent data
-    slope, _ = np.polyfit(np.arange(len(recent)), recent.values, 1)   # change per minute
-    if recent.iloc[-1] >= threshold:
-        return 0
-    if slope <= 0:
-        return None                                              # not rising
-    return (threshold - recent.iloc[-1]) / slope
-
+ 
 # minutes until a falling value drops below the threshold, if the room is left empty
 def time_until_clear(current, threshold, background, tau):
     if current <= threshold:
@@ -195,16 +222,16 @@ def time_until_clear(current, threshold, background, tau):
     if threshold <= background:
         return None                                              # it would never get that low
     return tau * np.log((current - background) / (threshold - background))
-
+ 
 #_________________Air status___________________
-
+ 
 # limits from guidelines: above "poor" is a health concern, outside "comfort" is uncomfortable
 CO2_LIMIT = 1000            # ppm, common ventilation guideline
 PM25_LIMIT = 15             # µg/m³, WHO 24-hour guideline (checked against a 1-hour average)
 PM10_LIMIT = 45             # µg/m³, WHO 24-hour guideline (checked against a 1-hour average)
 TEMP_COMFORT = (18, 24)     # °C
 RH_COMFORT = (40, 60)       # %
-
+ 
 # learns from past data: how fast the room clears, and what's usual for this room
 # minutes must be 1-minute data (from load_minutes) covering a few days or more
 def calibrate(minutes):
@@ -226,7 +253,7 @@ def calibrate(minutes):
         calibration["tau_min"] = float(decays["tau_min"].median())               # typical time constant
         calibration["background_ppm"] = float(decays["background_ppm"].median()) # level it settles towards when empty
     return calibration
-
+ 
 # judges the current CO2 against the guideline and the room's own history,
 # and estimates how long it would take to return to normal if the room were left empty
 def co2_status(current, calibration):
@@ -237,7 +264,7 @@ def co2_status(current, calibration):
         state = "elevated"       # within the guideline, but higher than usual for this room
     else:
         state = "normal"
-
+ 
     tau = calibration["tau_min"]
     background = calibration["background_ppm"]
     to_limit = to_usual = None
@@ -246,7 +273,7 @@ def co2_status(current, calibration):
             to_limit = time_until_clear(current, CO2_LIMIT, background, tau)
         if current > usual_high:
             to_usual = time_until_clear(current, usual_high, background, tau)
-
+ 
     return {
         "state": state,
         "current_ppm": round(current),
@@ -256,18 +283,18 @@ def co2_status(current, calibration):
         "minutes_to_limit": round(to_limit) if to_limit is not None else None,
         "minutes_to_usual": round(to_usual) if to_usual is not None else None,
     }
-
+ 
 # one row of the status table: a value, its state, and a short reason
 def judge(name, value, unit, state, reason):
     return {"name": name, "value": round(value, 1), "unit": unit, "state": state, "reason": reason}
-
+ 
 # judges every measurement; recent must be 1-minute data covering at least the last hour
 def air_status(recent, calibration):
     last5 = recent.iloc[-5:].mean()     # 5-minute averages, for values that matter right away
     last60 = recent.mean()              # 1-hour averages, for particles (guidelines are long-term)
     c = calibration
     rows = []
-
+ 
     if pd.notna(last5["co2"]):
         co2 = co2_status(last5["co2"], c)
         reason = {"poor": "above the 1000 ppm guideline",
@@ -276,7 +303,7 @@ def air_status(recent, calibration):
         rows.append(judge("CO2", last5["co2"], "ppm", co2["state"], reason))
     else:
         co2 = None
-
+ 
     for name, key, limit, unusual in [("PM2.5", "pm25", PM25_LIMIT, c["pm25_unusual"]),
                                       ("PM10", "pm10", PM10_LIMIT, c["pm10_unusual"])]:
         value = last60[key]
@@ -288,7 +315,7 @@ def air_status(recent, calibration):
             rows.append(judge(name, value, "µg/m³ (1 h)", "elevated", "higher than usual for this room"))
         else:
             rows.append(judge(name, value, "µg/m³ (1 h)", "normal", "fine"))
-
+ 
     for name, key, base in [("VOC index", "voc", 100), ("NOx index", "nox", 1)]:
         value = last5[key]
         if pd.isna(value):
@@ -297,7 +324,7 @@ def air_status(recent, calibration):
             rows.append(judge(name, value, "", "elevated", "higher than usual (e.g. cooking, cleaning products)"))
         else:
             rows.append(judge(name, value, "", "normal", f"fine ({base} = this sensor's normal level)"))
-
+ 
     for name, key, unit, (low, high), words in [("Temperature", "temp", "°C", TEMP_COMFORT, ("cold", "warm")),
                                                 ("Humidity", "rh", "%", RH_COMFORT, ("dry", "humid"))]:
         value = last5[key]
@@ -309,7 +336,7 @@ def air_status(recent, calibration):
             rows.append(judge(name, value, unit, "elevated", f"{words[1]} (comfortable is {low}–{high} {unit})"))
         else:
             rows.append(judge(name, value, unit, "normal", "comfortable"))
-
+ 
     # the overall state is the worst of them; the headline names what's causing it
     order = {"normal": 0, "elevated": 1, "poor": 2}
     overall = max((row["state"] for row in rows), key=lambda s: order[s], default="normal")

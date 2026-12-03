@@ -167,3 +167,40 @@ def signal_check():
     result = analysis.signal_check(raw, week)
     result["day"] = pd.to_datetime(start, unit="s").strftime("%Y-%m-%d")
     return jsonify(result)
+
+# indoor vs outdoor for one value, hour by hour, over the last N days
+@app.get("/api/indoor_outdoor")
+def indoor_outdoor():
+    metric = request.args.get("metric", "pm25")
+    if metric not in ["pm25", "pm10", "temp", "rh"]:
+        return jsonify({"error": "no outdoor data for that value"}), 400   # also keeps the SQL safe
+    days = min(float(request.args.get("days", 30)), 60)
+    since = int(time.time() - days * 86400)
+
+    indoor = analysis.load_minutes(DB_PATH, since=since)[metric].resample("1h").mean()   # hourly averages
+    db = get_db()
+    rows = db.execute(
+        f"SELECT timestamp, {metric} AS value FROM outdoor WHERE timestamp >= ? ORDER BY timestamp",
+        (since,)
+    ).fetchall()
+    db.close()
+    outdoor = pd.Series([r["value"] for r in rows],
+                        index=pd.to_datetime([r["timestamp"] for r in rows], unit="s"), dtype=float)
+
+    result = analysis.indoor_outdoor(indoor, outdoor)
+    if result["hours"] < 48:
+        return jsonify({"error": "need at least 2 days of hours with both indoor and outdoor data"}), 400
+    return jsonify(result)
+
+# patterns over the day for one value, plus correlations between all values
+@app.get("/api/patterns")
+def patterns():
+    metric = request.args.get("metric", "co2")
+    if metric not in ["pm25", "pm10", "co2", "temp", "rh", "voc", "nox"]:
+        return jsonify({"error": "unknown metric"}), 400
+    days = min(float(request.args.get("days", 30)), 60)
+    hourly = analysis.load_minutes(DB_PATH, since=int(time.time() - days * 86400)).resample("1h").mean()
+    hourly = hourly.dropna(how="all")   # drop hours with no readings at all
+    if len(hourly) < 48:
+        return jsonify({"error": "need at least 2 days of readings"}), 400
+    return jsonify(analysis.patterns(hourly, metric))

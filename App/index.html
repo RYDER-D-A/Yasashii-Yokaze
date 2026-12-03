@@ -10,6 +10,8 @@
   <script src="main.js" defer></script>
   <script src="ventilation.js" defer></script>
   <script src="signal.js" defer></script>
+  <script src="indooroutdoor.js" defer></script>
+  <script src="patterns.js" defer></script>
 </head>
 <body>
   <h1>Yokaze</h1>
@@ -86,6 +88,33 @@
     <p id="signalSummary">Choose a value and press Run check (leave the date empty for the latest full day).</p>
     <div class="chartBox"><canvas id="psdChart"></canvas></div>
     <div class="chartBox"><canvas id="acfChart"></canvas></div>
+        <!-- indoor vs outdoor: how much outdoor air affects the room -->
+    <h2>Indoor vs outdoor</h2>
+    <select id="ioMetric">
+      <option value="pm25">PM2.5</option>
+      <option value="pm10">PM10</option>
+      <option value="temp">Temperature</option>
+      <option value="rh">Humidity</option>
+    </select>
+    <button id="ioButton">Compare</button>
+    <p id="ioSummary">Choose a value and press Compare (uses the last 30 days).</p>
+    <div class="chartBox"><canvas id="ioScatter"></canvas></div>
+    <div class="chartBox"><canvas id="ioCross"></canvas></div>
+        <!-- patterns: time of day, weekdays vs weekends, and correlations between values -->
+    <h2>Patterns</h2>
+    <select id="patternMetric">
+      <option value="co2">CO2</option>
+      <option value="pm25">PM2.5</option>
+      <option value="pm10">PM10</option>
+      <option value="temp">Temperature</option>
+      <option value="rh">Humidity</option>
+      <option value="voc">VOC index</option>
+      <option value="nox">NOx index</option>
+    </select>
+    <button id="patternButton">Show patterns</button>
+    <p id="patternSummary">Choose a value and press Show patterns (uses the last 30 days).</p>
+    <div class="chartBox"><canvas id="profileChart"></canvas></div>
+    <table id="corrTable"></table>
     <!-- latest reading -->
     <h2>Latest reading</h2>
     <pre id="output">No readings yet</pre>
