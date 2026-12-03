@@ -71,17 +71,52 @@ def psd(series, fs=1.0):
 # autocorrelation: how similar the signal is to itself after a time shift
 def acf(series, max_lag=60):
     return sm_acf(series, nlags=max_lag)
+#_________________Signal check_________________
 
+# is 1 reading a second fast enough? and how long does the signal "remember" itself?
+# raw: 1-second readings of one value (a few hours or more)
+# per_minute: 1-minute averages of the same value over several days (for the autocorrelation)
+def signal_check(raw, per_minute):
+    seconds = raw.groupby(level=0).mean().asfreq("1s")      # exactly one value per second
+    repeats = float((seconds.diff() == 0).mean())            # share of readings identical to the one before
+    seconds = seconds.interpolate(limit=10).dropna()         # fill tiny gaps only
+
+    # PSD with Welch's method (Hann window by default, which limits spectral leakage)
+    freqs, power = signal.welch(signal.detrend(seconds.values), fs=1.0,
+                                nperseg=min(4096, len(seconds)))
+    share = np.cumsum(power) / power.sum()                   # share of the variation below each frequency
+    f99 = float(freqs[np.searchsorted(share, 0.99)])
+    f999 = float(freqs[np.searchsorted(share, 0.999)])
+    needed_hz = 2 * f99                                      # Nyquist: at least twice the highest frequency that matters
+    strict_hz = 2 * f999                                     # stricter version, keeping 99.9% of the variation
+
+    # thin the spectrum to about 200 points, evenly spaced on a log scale, for plotting
+    keep = np.unique(np.geomspace(1, len(freqs) - 1, 200).astype(int))
+
+    # autocorrelation of 1-minute data over 24 hours
+    minutes = per_minute.interpolate(limit=30)
+    lags = min(24 * 60, len(minutes.dropna()) // 2)
+    corr = sm_acf(minutes, nlags=lags, missing="conservative")
+    below = np.where(corr < 0.5)[0]
+
+    return {
+        "psd_freq_hz": [float(f) for f in freqs[keep]],
+        "psd_power": [float(p) for p in power[keep]],
+        "f99_hz": f99,                                       # 99% of the variation is slower than this
+        "f999_hz": f999,                                     # 99.9% is slower than this
+        "needed_hz": needed_hz,                              # minimum sampling rate by Nyquist
+        "needed_every_s": 1 / needed_hz if needed_hz > 0 else None,
+        "margin": 1.0 / needed_hz if needed_hz > 0 else None,   # how many times faster 1 Hz is
+        "strict_hz": strict_hz,
+        "strict_every_s": 1 / strict_hz if strict_hz > 0 else None,
+        "repeat_share": repeats,                             # share of readings unchanged from the one before
+        "acf_lag_min": list(range(0, lags + 1, 5)),
+        "acf": [float(c) for c in corr[::5]],
+        "half_memory_min": int(below[0]) if len(below) else None,       # lag where correlation drops below 0.5
+        "acf_24h": float(corr[1440]) if lags >= 1440 else None,         # similarity to the same time yesterday
+    }
 # does the past of x help predict y?
 def granger(df, x, y, max_lag=10):
-    pass  # TODO
-
-# do average values differ between groups (locations, times of day)?
-def anova(df, metric, group_column):
-    pass  # TODO
-
-# find short spikes, e.g. cooking events
-def detect_spikes(series):
     pass  # TODO
 
 #_________________Ventilation__________________
@@ -163,14 +198,27 @@ def time_until_clear(current, threshold, background, tau):
 
 #_________________Air status___________________
 
-# learns from past data: how fast the room clears, and what CO2 is usual for this room
-# co2 must be 1-minute data covering a few days or more
-def calibrate(co2):
+# limits from guidelines: above "poor" is a health concern, outside "comfort" is uncomfortable
+CO2_LIMIT = 1000            # ppm, common ventilation guideline
+PM25_LIMIT = 15             # µg/m³, WHO 24-hour guideline (checked against a 1-hour average)
+PM10_LIMIT = 45             # µg/m³, WHO 24-hour guideline (checked against a 1-hour average)
+TEMP_COMFORT = (18, 24)     # °C
+RH_COMFORT = (40, 60)       # %
+
+# learns from past data: how fast the room clears, and what's usual for this room
+# minutes must be 1-minute data (from load_minutes) covering a few days or more
+def calibrate(minutes):
+    co2 = minutes["co2"]
     decays = find_decays(co2)
     calibration = {
         "decays": decays,
-        "typical_ppm": float(co2.median()),            # half the time it's below this
-        "usual_high_ppm": float(co2.quantile(0.75)),   # three quarters of the time it's below this
+        "co2_typical": float(co2.median()),            # half the time it's below this
+        "co2_usual_high": float(co2.quantile(0.75)),   # three quarters of the time it's below this
+        # "unusual for you": higher than 95% of past readings (never below the sensor's normal level)
+        "pm25_unusual": float(minutes["pm25"].quantile(0.95)),
+        "pm10_unusual": float(minutes["pm10"].quantile(0.95)),
+        "voc_unusual": max(float(minutes["voc"].quantile(0.95)), 150),   # VOC index: 100 = normal
+        "nox_unusual": max(float(minutes["nox"].quantile(0.95)), 1),     # NOx index: 1 = normal
         "tau_min": None,
         "background_ppm": None,
     }
@@ -179,12 +227,12 @@ def calibrate(co2):
         calibration["background_ppm"] = float(decays["background_ppm"].median()) # level it settles towards when empty
     return calibration
 
-# judges the current CO2 against the guideline limit and the room's own history,
+# judges the current CO2 against the guideline and the room's own history,
 # and estimates how long it would take to return to normal if the room were left empty
-def co2_status(current, calibration, health_limit=1000):
-    usual_high = calibration["usual_high_ppm"]
-    if current > health_limit:
-        state = "poor"           # above the ventilation guideline (1000 ppm)
+def co2_status(current, calibration):
+    usual_high = calibration["co2_usual_high"]
+    if current > CO2_LIMIT:
+        state = "poor"           # above the ventilation guideline
     elif current > usual_high:
         state = "elevated"       # within the guideline, but higher than usual for this room
     else:
@@ -194,19 +242,76 @@ def co2_status(current, calibration, health_limit=1000):
     background = calibration["background_ppm"]
     to_limit = to_usual = None
     if tau is not None:
-        if current > health_limit:
-            to_limit = time_until_clear(current, health_limit, background, tau)
+        if current > CO2_LIMIT:
+            to_limit = time_until_clear(current, CO2_LIMIT, background, tau)
         if current > usual_high:
             to_usual = time_until_clear(current, usual_high, background, tau)
 
     return {
         "state": state,
         "current_ppm": round(current),
-        "health_limit_ppm": health_limit,
+        "health_limit_ppm": CO2_LIMIT,
         "usual_high_ppm": round(usual_high),
-        "typical_ppm": round(calibration["typical_ppm"]),
+        "typical_ppm": round(calibration["co2_typical"]),
         "minutes_to_limit": round(to_limit) if to_limit is not None else None,
         "minutes_to_usual": round(to_usual) if to_usual is not None else None,
-        "tau_min": round(tau, 1) if tau is not None else None,
-        "air_changes_per_hour": round(60 / tau, 2) if tau is not None else None,
     }
+
+# one row of the status table: a value, its state, and a short reason
+def judge(name, value, unit, state, reason):
+    return {"name": name, "value": round(value, 1), "unit": unit, "state": state, "reason": reason}
+
+# judges every measurement; recent must be 1-minute data covering at least the last hour
+def air_status(recent, calibration):
+    last5 = recent.iloc[-5:].mean()     # 5-minute averages, for values that matter right away
+    last60 = recent.mean()              # 1-hour averages, for particles (guidelines are long-term)
+    c = calibration
+    rows = []
+
+    if pd.notna(last5["co2"]):
+        co2 = co2_status(last5["co2"], c)
+        reason = {"poor": "above the 1000 ppm guideline",
+                  "elevated": "higher than usual for this room",
+                  "normal": "fine"}[co2["state"]]
+        rows.append(judge("CO2", last5["co2"], "ppm", co2["state"], reason))
+    else:
+        co2 = None
+
+    for name, key, limit, unusual in [("PM2.5", "pm25", PM25_LIMIT, c["pm25_unusual"]),
+                                      ("PM10", "pm10", PM10_LIMIT, c["pm10_unusual"])]:
+        value = last60[key]
+        if pd.isna(value):
+            continue
+        if value > limit:
+            rows.append(judge(name, value, "µg/m³ (1 h)", "poor", f"above the WHO {limit} µg/m³ guideline"))
+        elif value > unusual:
+            rows.append(judge(name, value, "µg/m³ (1 h)", "elevated", "higher than usual for this room"))
+        else:
+            rows.append(judge(name, value, "µg/m³ (1 h)", "normal", "fine"))
+
+    for name, key, base in [("VOC index", "voc", 100), ("NOx index", "nox", 1)]:
+        value = last5[key]
+        if pd.isna(value):
+            continue
+        if value > c[key + "_unusual"]:
+            rows.append(judge(name, value, "", "elevated", "higher than usual (e.g. cooking, cleaning products)"))
+        else:
+            rows.append(judge(name, value, "", "normal", f"fine ({base} = this sensor's normal level)"))
+
+    for name, key, unit, (low, high), words in [("Temperature", "temp", "°C", TEMP_COMFORT, ("cold", "warm")),
+                                                ("Humidity", "rh", "%", RH_COMFORT, ("dry", "humid"))]:
+        value = last5[key]
+        if pd.isna(value):
+            continue
+        if value < low:
+            rows.append(judge(name, value, unit, "elevated", f"{words[0]} (comfortable is {low}–{high} {unit})"))
+        elif value > high:
+            rows.append(judge(name, value, unit, "elevated", f"{words[1]} (comfortable is {low}–{high} {unit})"))
+        else:
+            rows.append(judge(name, value, unit, "normal", "comfortable"))
+
+    # the overall state is the worst of them; the headline names what's causing it
+    order = {"normal": 0, "elevated": 1, "poor": 2}
+    overall = max((row["state"] for row in rows), key=lambda s: order[s], default="normal")
+    causes = [row["name"] for row in rows if row["state"] == overall and overall != "normal"]
+    return {"overall": overall, "causes": causes, "metrics": rows, "co2": co2}

@@ -85,3 +85,15 @@ select {
 .status-normal   { color: #2f855a; font-weight: bold; }
 .status-elevated { color: #b7791f; font-weight: bold; }
 .status-poor     { color: #c53030; font-weight: bold; }
+
+/* air status table */
+#statusTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  margin-bottom: 10px;
+}
+#statusTable td {
+  padding: 6px 4px;
+  border-bottom: 1px solid #e2e2e2;
+}

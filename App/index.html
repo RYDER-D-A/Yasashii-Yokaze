@@ -9,6 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="main.js" defer></script>
   <script src="ventilation.js" defer></script>
+  <script src="signal.js" defer></script>
 </head>
 <body>
   <h1>Yokaze</h1>
@@ -61,14 +62,30 @@
     <p id="historyStatus"></p>
     <ul id="contextList"></ul>
     <!-- ventilation: how quickly the room clears -->
-    <!-- air status: is the air poor now, and how long until it's normal -->
+    <!-- air status: every measurement against guidelines and this room's history -->
     <h2>Air status</h2>
     <p id="statusHeadline">Loading...</p>
     <p id="statusDetail"></p>
+    <table id="statusTable"></table>
     <details>
       <summary id="decaySummary">How this is calculated</summary>
       <ul id="ventilationList"></ul>
     </details>
+        <!-- signal check: is 1 reading a second fast enough? -->
+    <h2>Signal check</h2>
+    <select id="signalMetric">
+      <option value="co2">CO2</option>
+      <option value="pm25">PM2.5</option>
+      <option value="pm10">PM10</option>
+      <option value="temp">Temperature</option>
+      <option value="rh">Humidity</option>
+      <option value="voc">VOC index</option>
+    </select>
+    <input id="signalDay" type="date">
+    <button id="signalButton">Run check</button>
+    <p id="signalSummary">Choose a value and press Run check (leave the date empty for the latest full day).</p>
+    <div class="chartBox"><canvas id="psdChart"></canvas></div>
+    <div class="chartBox"><canvas id="acfChart"></canvas></div>
     <!-- latest reading -->
     <h2>Latest reading</h2>
     <pre id="output">No readings yet</pre>

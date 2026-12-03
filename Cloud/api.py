@@ -4,7 +4,9 @@ import sqlite3   # built-in database library
 import time      # current time, to work out "the last N hours"
 import analysis  # ventilation and prediction functions (Cloud/analysis.py)
 import json
+import pandas as pd
 from flask import Flask, jsonify, request   # Flask: turns Python functions into web addresses
+
 
 API_USER = "app"                            # same login as the app uses for the broker
 API_PASSWORD = os.environ["APP_PASSWORD"]   # set in the server's private secrets file
@@ -100,29 +102,68 @@ def outdoor():
 # learned at most once an hour from the last 14 days: how fast the room clears and what's usual
 calibration_cache = {"time": 0, "value": None}
 
+# learned at most once an hour from the last 14 days: how fast the room clears and what's usual
+calibration_cache = {"time": 0, "value": None}
+
 def get_calibration():
     if calibration_cache["value"] is None or time.time() - calibration_cache["time"] > 3600:
         minutes = analysis.load_minutes(DB_PATH, since=int(time.time() - 14 * 86400))
-        calibration_cache["value"] = analysis.calibrate(minutes["co2"])
+        calibration_cache["value"] = analysis.calibrate(minutes)
         calibration_cache["time"] = time.time()
     return calibration_cache["value"]
 
-# is the air poor right now, and how long until it's back to normal if the room is left empty?
+# how every measurement compares with guidelines and this room's history, right now
 @app.get("/api/status")
 def status():
     calibration = get_calibration()
-
-    # the average CO2 over the last 5 minutes
-    db = get_db()
-    row = db.execute(
-        "SELECT AVG(co2) AS co2 FROM readings WHERE timestamp >= ?", (int(time.time()) - 300,)
-    ).fetchone()
-    db.close()
+    recent = analysis.load_minutes(DB_PATH, since=int(time.time()) - 3600)   # the last hour
+    fresh = len(recent) > 0 and time.time() - recent.index[-1].timestamp() < 600   # data in the last 10 min
 
     tau = calibration["tau_min"]
     return jsonify({
-        "current": analysis.co2_status(row["co2"], calibration) if row["co2"] is not None else None,
+        "status": analysis.air_status(recent, calibration) if fresh else None,
         "tau_min": round(tau, 1) if tau is not None else None,
         "air_changes_per_hour": round(60 / tau, 2) if tau is not None else None,
         "decays": json.loads(calibration["decays"].to_json(orient="records")),
     })
+
+# signal check for one value on one day: is 1 reading a second fast enough?
+@app.get("/api/signal")
+def signal_check():
+    metric = request.args.get("metric", "co2")
+    if metric not in analysis.METRICS:
+        return jsonify({"error": "unknown metric"}), 400   # only known column names reach the SQL
+    db = get_db()
+
+    # the chosen day (UTC), or the latest day with nearly a full day of readings
+    day = request.args.get("day")
+    if day:
+        start = int(pd.Timestamp(day).timestamp())
+    else:
+        row = db.execute(
+            "SELECT timestamp / 86400 AS d FROM readings GROUP BY d "
+            "HAVING COUNT(*) > 72000 ORDER BY d DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            db.close()
+            return jsonify({"error": "no full day of readings yet"}), 400
+        start = row["d"] * 86400
+    end = start + 86400
+
+    rows = db.execute(
+        f"SELECT timestamp, {metric} AS value FROM readings "
+        f"WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp",
+        (start, end)
+    ).fetchall()
+    db.close()
+    if len(rows) < 3600:
+        return jsonify({"error": "not enough readings on that day (need at least an hour)"}), 400
+
+    raw = pd.Series([r["value"] for r in rows],
+                    index=pd.to_datetime([r["timestamp"] for r in rows], unit="s"), dtype=float)
+    week = analysis.load_minutes(DB_PATH, since=end - 7 * 86400)[metric]
+    week = week[:pd.to_datetime(end, unit="s")]   # the week up to the end of that day
+
+    result = analysis.signal_check(raw, week)
+    result["day"] = pd.to_datetime(start, unit="s").strftime("%Y-%m-%d")
+    return jsonify(result)
