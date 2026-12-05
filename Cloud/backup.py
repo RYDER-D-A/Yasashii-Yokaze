@@ -1,3 +1,6 @@
+# Yokaze backup: makes a dated copy of the database and keeps the last 7.
+# Run every night at 03:00 on the server by cron; backup.ps1 downloads the copies to the laptop.
+
 import datetime  # today's date, for the backup's file name
 import glob      # finds files matching a pattern
 import os        # folders and file paths

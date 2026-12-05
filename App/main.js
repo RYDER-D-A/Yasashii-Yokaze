@@ -1,9 +1,16 @@
+// Yokaze web app: the core of the app, and the gateway between the device and the cloud.
+//
+// Handles logging in, the connection to the cloud (MQTT over a secure WebSocket), the Bluetooth
+// connection to the device, forwarding each reading from the device to the cloud, the history graph
+// (from the API) and the context labels. The other sections of the page are in their own files:
+// airstatus.js, feedback.js, signal.js, indooroutdoor.js and patterns.js.
+
 // must match the UUIDs in the ESP32 code
 const SERVICE_UUID = "a7f3c2d0-5b1e-4c8a-9f2d-1e6b3c4d5e01";
 const READING_UUID = "a7f3c2d0-5b1e-4c8a-9f2d-1e6b3c4d5e02";
 const TIME_UUID    = "a7f3c2d0-5b1e-4c8a-9f2d-1e6b3c4d5e03";
 
-// your own broker, through Caddy's secure connection (topics must match subscriber.py)
+// my broker on the server, through Caddy's secure connection (topics must match subscriber.py)
 const BROKER_URL    = "wss://yokaze.spaincentral.cloudapp.azure.com/mqtt";
 const TOPIC         = "yokaze-aidan/device1/readings";
 const CONTEXT_TOPIC = "yokaze-aidan/device1/context";
@@ -14,7 +21,7 @@ const CONTEXTS = ["At desk", "Sleeping", "Cooking", "Lecture", "Commute", "Outdo
 // device values that Open-Meteo also provides, so they can be compared on the graph
 const OUTDOOR_MATCH = { pm25: "pm25", pm10: "pm10", temp: "temp", rh: "rh", pressure: "pressure" };
 
-// the parts of the page we'll update
+// the parts of the page this file updates
 const loginSection     = document.getElementById("loginSection");
 const appSection       = document.getElementById("appSection");
 const usernameInput    = document.getElementById("usernameInput");
@@ -371,6 +378,8 @@ async function connect() {
     readingChar.addEventListener("characteristicvaluechanged", handleReading);
     await readingChar.startNotifications();
 
+    await setupFeedback(service);   // button presses from the device, and personal levels to it (feedback.js)
+
     deviceConnected = true;
     statusText.textContent = "Connected to device";
   } catch (error) {
@@ -382,11 +391,17 @@ async function connect() {
 function handleReading(event) {
   const text    = new TextDecoder().decode(event.target.value);  // bytes -> text
   const reading = JSON.parse(text);                              // text -> JavaScript object
+
+  // a button press on the device, not a reading: save it as "air feels bad" (feedback.js)
+  if (reading.press !== undefined) {
+    sendFeedback(reading.press, "button");
+    return;
+  }
   showReading(reading, "device");
 
-  // forward the reading to the cloud
+  // forward the reading to the cloud (if the cloud is offline the reading isn't saved:
+  // a known limitation, since the device thinks it has been delivered)
   if (cloud && cloud.connected) {
     cloud.publish(TOPIC, text);
   }
-  // TODO: store readings locally if the cloud is offline
 }

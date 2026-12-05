@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Yokaze web app: one page with every section; the code for each section is in its own .js file -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -8,10 +9,11 @@
   <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="main.js" defer></script>
-  <script src="ventilation.js" defer></script>
+  <script src="airstatus.js" defer></script>
   <script src="signal.js" defer></script>
   <script src="indooroutdoor.js" defer></script>
   <script src="patterns.js" defer></script>
+  <script src="feedback.js" defer></script>
 </head>
 <body>
   <h1>Yokaze</h1>
@@ -63,17 +65,27 @@
     <div class="chartBox"><canvas id="historyChart"></canvas></div>
     <p id="historyStatus"></p>
     <ul id="contextList"></ul>
-    <!-- ventilation: how quickly the room clears -->
-    <!-- air status: every measurement against guidelines and this room's history -->
+
+    <!-- air status: every measurement against guidelines, this room's history and personal levels -->
     <h2>Air status</h2>
     <p id="statusHeadline">Loading...</p>
     <p id="statusDetail"></p>
     <table id="statusTable"></table>
     <details>
       <summary id="decaySummary">How this is calculated</summary>
-      <ul id="ventilationList"></ul>
+      <ul id="decayList"></ul>
     </details>
-        <!-- signal check: is 1 reading a second fast enough? -->
+
+    <!-- personalisation: the user says when the air feels bad, and the levels adapt if it's significant -->
+    <h2>Personalisation</h2>
+    <p>Press the device's button, or this button, whenever the air feels bad to you.</p>
+    <button id="feedbackButton">Air feels bad</button>
+    <button id="resetButton">Reset personalisation</button>
+    <p id="feedbackStatus"></p>
+    <p id="personalSummary">Loading...</p>
+    <table id="personalTable"></table>
+
+    <!-- signal check: is 1 reading a second fast enough? -->
     <h2>Signal check</h2>
     <select id="signalMetric">
       <option value="co2">CO2</option>
@@ -88,7 +100,8 @@
     <p id="signalSummary">Choose a value and press Run check (leave the date empty for the latest full day).</p>
     <div class="chartBox"><canvas id="psdChart"></canvas></div>
     <div class="chartBox"><canvas id="acfChart"></canvas></div>
-        <!-- indoor vs outdoor: how much outdoor air affects the room -->
+
+    <!-- indoor vs outdoor: how much outdoor air affects the room -->
     <h2>Indoor vs outdoor</h2>
     <select id="ioMetric">
       <option value="pm25">PM2.5</option>
@@ -100,7 +113,8 @@
     <p id="ioSummary">Choose a value and press Compare (uses the last 30 days).</p>
     <div class="chartBox"><canvas id="ioScatter"></canvas></div>
     <div class="chartBox"><canvas id="ioCross"></canvas></div>
-        <!-- patterns: time of day, weekdays vs weekends, and correlations between values -->
+
+    <!-- patterns: time of day, weekdays vs weekends, and correlations between values -->
     <h2>Patterns</h2>
     <select id="patternMetric">
       <option value="co2">CO2</option>
@@ -115,6 +129,7 @@
     <p id="patternSummary">Choose a value and press Show patterns (uses the last 30 days).</p>
     <div class="chartBox"><canvas id="profileChart"></canvas></div>
     <table id="corrTable"></table>
+
     <!-- latest reading -->
     <h2>Latest reading</h2>
     <pre id="output">No readings yet</pre>

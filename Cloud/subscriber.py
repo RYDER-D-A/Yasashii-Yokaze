@@ -1,3 +1,9 @@
+# Yokaze subscriber: saves everything the app sends to the database.
+#
+# Runs on the server as a service. It listens to the broker (Mosquitto) for readings forwarded by
+# the app, and for context labels (including "air feels bad" presses and resets), and saves each one
+# to readings.db, which api.py and analysis.py read from.
+
 import json     # turns JSON text back into Python data
 import os       # reads settings such as the password from the server's environment
 import sqlite3  # built-in database library
@@ -49,7 +55,7 @@ def save_reading(reading):
     db.commit()
     print("Saved:", reading)
 
-# saves one context label
+# saves one context label (a situation, an "air feels bad" press or a reset)
 def save_context(label):
     db.execute(
         "INSERT INTO context VALUES (?, ?, ?)",
@@ -75,4 +81,4 @@ client.username_pw_set(USERNAME, PASSWORD)  # log in to the broker
 client.on_connect = on_connect   # tell the client which function to run on connect
 client.on_message = on_message   # tell the client which function to run on each message
 client.connect(BROKER, PORT)
-client.loop_forever()            # keep listening forever       # keep listening forever
+client.loop_forever()            # keep listening forever

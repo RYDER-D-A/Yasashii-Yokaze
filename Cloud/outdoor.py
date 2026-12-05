@@ -1,3 +1,9 @@
+# Yokaze outdoor data: fetches outdoor air quality and weather for London from Open-Meteo.
+#
+# Run every hour on the server by cron. It saves each hour to the "outdoor" table, next to the
+# device's readings, so the app can compare indoor with outdoor. Open-Meteo's air quality is
+# modelled (CAMS) for a fixed point, not measured by a station.
+
 import json            # turns the API's JSON text into Python data
 import os              # finds the folder this script is in
 import sqlite3         # built-in database library

@@ -1,3 +1,5 @@
+/* Yokaze web app styles: a simple single column that works on a phone */
+
 /* overall page */
 body {
   font-family: system-ui, sans-serif;
@@ -6,7 +8,7 @@ body {
   padding: 16px;
 }
 
-/* the connect button */
+/* all buttons */
 button {
   font-size: 1rem;
   padding: 12px 20px;
@@ -38,7 +40,6 @@ label {
   display: block;
   margin-bottom: 12px;
 }
-
 
 /* context buttons */
 #contextButtons {
@@ -97,6 +98,7 @@ select {
   padding: 6px 4px;
   border-bottom: 1px solid #e2e2e2;
 }
+
 /* correlation table */
 #corrTable {
   border-collapse: collapse;
@@ -108,4 +110,17 @@ select {
   text-align: center;
   border: 1px solid #e2e2e2;
   min-width: 44px;
+}
+
+/* personalisation table */
+#personalTable {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-top: 12px;
+}
+#personalTable th,
+#personalTable td {
+  padding: 6px;
+  text-align: left;
+  border: 1px solid #e2e2e2;
 }

@@ -1,9 +1,10 @@
-// air status: every measurement compared with guidelines and with this room's history
+// air status: every measurement compared with guidelines, this room's history and the user's
+// personal levels, plus how long CO2 would take to clear and the decays behind that estimate
 const statusHeadline  = document.getElementById("statusHeadline");
 const statusDetail    = document.getElementById("statusDetail");
 const statusTable     = document.getElementById("statusTable");
 const decaySummary    = document.getElementById("decaySummary");
-const ventilationList = document.getElementById("ventilationList");
+const decayList       = document.getElementById("decayList");
 let statusLoaded = false;   // true once the first result has been shown
 
 // what each state is called on screen
@@ -67,7 +68,7 @@ async function loadStatus() {
         result.air_changes_per_hour + " times an hour (τ = " + result.tau_min +
         " min, from " + result.decays.length + " CO2 decays)";
     }
-    ventilationList.innerHTML = "";
+    decayList.innerHTML = "";
     for (const decay of result.decays.slice().reverse()) {   // newest first
       const item = document.createElement("li");
       const when = new Date(decay.start * 1000).toLocaleString([], {
@@ -76,7 +77,7 @@ async function loadStatus() {
       item.textContent = when + ": " + decay.start_ppm + " → " + decay.end_ppm +
         " ppm over " + decay.minutes + " min, τ = " + decay.tau_min + " min, settling towards " +
         decay.background_ppm + " ppm" + (decay.background_ppm > 600 ? " (probably occupied)" : "");
-      ventilationList.appendChild(item);
+      decayList.appendChild(item);
     }
     statusLoaded = true;
   } catch (error) {

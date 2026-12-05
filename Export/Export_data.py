@@ -1,3 +1,6 @@
+# Exports a downloaded database (from backup.ps1) to compressed CSV files in Data/, for sharing
+# with the code. Run from the project folder: python Export/Export_data.py Backups/readings-YYYY-MM-DD.db
+
 import os         # folders and file paths
 import sqlite3    # built-in database library
 import sys        # reads the database path from the command line

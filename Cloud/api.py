@@ -1,10 +1,16 @@
+# Yokaze API: the web addresses (under /api/) the app asks for data and results.
+#
+# Runs on the server as a service with Gunicorn; Caddy passes it every request starting /api/.
+# It reads the database that subscriber.py fills, and the calculations are in analysis.py.
+# Every request needs the app's login, because the readings are personal data.
+
 import hmac      # compares passwords safely
+import json      # turns the decay table into JSON
 import os        # reads the password from the server's environment
 import sqlite3   # built-in database library
 import time      # current time, to work out "the last N hours"
-import analysis  # ventilation and prediction functions (Cloud/analysis.py)
-import json
-import pandas as pd
+import pandas as pd   # tables of data
+import analysis  # all the calculations (Cloud/analysis.py)
 from flask import Flask, jsonify, request   # Flask: turns Python functions into web addresses
 
 
@@ -12,7 +18,6 @@ API_USER = "app"                            # same login as the app uses for the
 API_PASSWORD = os.environ["APP_PASSWORD"]   # set in the server's private secrets file
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readings.db")
-METRICS = ["pm1", "pm25", "pm10", "co2", "temp", "rh", "pressure", "voc", "nox"]
 
 app = Flask(__name__)
 
@@ -54,19 +59,21 @@ def history():
 
     # choose the chunk size from the time range
     if hours <= 1:
-        bucket = 10        # every reading
+        bucket = 10       # 10-second averages
     elif hours <= 48:
         bucket = 60       # 1-minute averages
     else:
         bucket = 600      # 10-minute averages
 
-    averages = ", ".join(f"AVG({m}) AS {m}" for m in METRICS)
-    rows = get_db().execute(
+    averages = ", ".join(f"AVG({m}) AS {m}" for m in analysis.METRICS)
+    db = get_db()
+    rows = db.execute(
         f"SELECT (timestamp / {bucket}) * {bucket} AS bucket_time, {averages} "
         f"FROM readings WHERE timestamp >= ? "
         f"GROUP BY timestamp / {bucket} ORDER BY bucket_time",
         (since,)
     ).fetchall()
+    db.close()
 
     readings = []
     for row in rows:
@@ -80,9 +87,11 @@ def history():
 def context():
     hours = min(float(request.args.get("hours", 12)), 24 * 31)
     since = int(time.time() - hours * 3600)
-    rows = get_db().execute(
+    db = get_db()
+    rows = db.execute(
         "SELECT * FROM context WHERE timestamp >= ? ORDER BY timestamp", (since,)
     ).fetchall()
+    db.close()
     return jsonify([dict(row) for row in rows])
 
 # outdoor air quality and weather (hourly, from Open-Meteo) for the last N hours
@@ -98,10 +107,6 @@ def outdoor():
     return jsonify([dict(row) for row in rows])
 
 
-# how quickly the room clears: fits every CO2 decay in the last N days
-# learned at most once an hour from the last 14 days: how fast the room clears and what's usual
-calibration_cache = {"time": 0, "value": None}
-
 # learned at most once an hour from the last 14 days: how fast the room clears and what's usual
 calibration_cache = {"time": 0, "value": None}
 
@@ -112,10 +117,35 @@ def get_calibration():
         calibration_cache["time"] = time.time()
     return calibration_cache["value"]
 
-# how every measurement compares with guidelines and this room's history, right now
+# personal warning levels learned from the user's "air feels bad" presses;
+# worked out again only when the presses change, or when the calibration is relearned
+personal_cache = {"key": None, "value": None}
+
+def get_personal():
+    presses = analysis.load_feedback(DB_PATH)
+    calibration = get_calibration()
+    key = (tuple(presses), calibration_cache["time"])
+    if personal_cache["key"] != key:
+        # the weeks before (for "normal" air) and back to the earliest press, at most 60 days
+        since = int(time.time() - 14 * 86400)
+        if presses:
+            since = max(min(since, presses[0] - 3600), int(time.time() - 60 * 86400))
+        minutes = analysis.load_minutes(DB_PATH, since=since)
+        personal_cache["value"] = analysis.personalise(minutes, presses, calibration)
+        personal_cache["key"] = key
+    return personal_cache["value"]
+
+# what has been learned from the presses, and the hypothesis test for each value
+@app.get("/api/personal")
+def personal():
+    result = dict(get_personal())
+    result.update(analysis.current_event(analysis.load_feedback(DB_PATH)))   # changes with the clock, so not cached
+    return jsonify(result)
+
+# how every measurement compares with guidelines, this room's history and the user's own levels, right now
 @app.get("/api/status")
 def status():
-    calibration = get_calibration()
+    calibration = analysis.apply_personal(get_calibration(), get_personal())
     recent = analysis.load_minutes(DB_PATH, since=int(time.time()) - 3600)   # the last hour
     fresh = len(recent) > 0 and time.time() - recent.index[-1].timestamp() < 600   # data in the last 10 min
 
