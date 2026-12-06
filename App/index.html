@@ -1,138 +1,222 @@
 <!DOCTYPE html>
-<!-- Yokaze web app: one page with every section; the code for each section is in its own .js file -->
+<!-- Yokaze web app: a Home page for everyday use and a Research page for the analysis.
+     The code for each section is in its own .js file. -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3c4d8">
   <title>Yokaze</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="default.css">
   <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="main.js" defer></script>
   <script src="airstatus.js" defer></script>
+  <script src="feedback.js" defer></script>
   <script src="signal.js" defer></script>
   <script src="indooroutdoor.js" defer></script>
   <script src="patterns.js" defer></script>
-  <script src="feedback.js" defer></script>
 </head>
 <body>
-  <h1>Yokaze</h1>
 
   <!-- login: shown until the app is connected to the cloud -->
-  <section id="loginSection">
-    <p>Log in to the Yokaze cloud</p>
-    <input id="usernameInput" type="text" placeholder="Username" value="app" autocomplete="username">
-    <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password">
-    <label><input id="rememberInput" type="checkbox" checked> Remember on this device</label>
-    <button id="loginButton">Log in</button>
-    <p id="loginMessage"></p>
+  <section id="loginSection" class="login">
+    <div class="login-card">
+      <h1 class="brand">Yokaze</h1>
+      <p class="tagline">a gentle breeze of fresh air</p>
+      <input id="usernameInput" type="text" placeholder="Username" value="app" autocomplete="username">
+      <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password">
+      <label class="check"><input id="rememberInput" type="checkbox" checked> Remember on this device</label>
+      <button id="loginButton" class="primary wide">Log in</button>
+      <p id="loginMessage" class="message"></p>
+    </div>
   </section>
 
   <!-- main app: shown once logged in -->
   <section id="appSection" hidden>
-    <button id="connectButton">Connect to device</button>
-    <button id="logoutButton">Log out</button>
-    <p id="status">Not connected</p>
-    <p id="cloudStatus">Cloud: connecting...</p>
 
-    <!-- context: tap whenever the situation changes -->
-    <h2>What's happening?</h2>
-    <div id="contextButtons"></div>
-    <input id="noteInput" type="text" placeholder="Optional note, e.g. door open, AC on high">
-    <p id="contextStatus">Current: not set</p>
+    <!-- header: name, connections and the device button -->
+    <header class="top">
+      <div class="top-row">
+        <h1 class="brand">Yokaze</h1>
+        <button id="logoutButton" class="ghost small">Log out</button>
+      </div>
+      <div class="top-row">
+        <span id="status" class="pill">Device: not connected</span>
+        <span id="cloudStatus" class="pill">Cloud: connecting...</span>
+      </div>
+      <button id="connectButton" class="primary wide">Connect to device</button>
+    </header>
 
-    <!-- history graph -->
-    <h2>History</h2>
-    <div id="rangeButtons">
-      <button data-hours="1">1 h</button>
-      <button data-hours="12" class="active">12 h</button>
-      <button data-hours="24">24 h</button>
-      <button data-hours="168">7 days</button>
-    </div>
-    <select id="metricSelect">
-      <option value="co2">CO2 (ppm)</option>
-      <option value="pm25">PM2.5 (µg/m³)</option>
-      <option value="pm10">PM10 (µg/m³)</option>
-      <option value="pm1">PM1 (µg/m³)</option>
-      <option value="temp">Temperature (°C)</option>
-      <option value="rh">Humidity (%)</option>
-      <option value="pressure">Pressure (hPa)</option>
-      <option value="voc">VOC index</option>
-      <option value="nox">NOx index</option>
-    </select>
-    <label><input id="showOutdoorInput" type="checkbox" checked> Show outdoor line</label>
-    <p id="outdoorNow">Outdoor: loading...</p>
-    <div class="chartBox"><canvas id="historyChart"></canvas></div>
-    <p id="historyStatus"></p>
-    <ul id="contextList"></ul>
+    <main>
 
-    <!-- air status: every measurement against guidelines, this room's history and personal levels -->
-    <h2>Air status</h2>
-    <p id="statusHeadline">Loading...</p>
-    <p id="statusDetail"></p>
-    <table id="statusTable"></table>
-    <details>
-      <summary id="decaySummary">How this is calculated</summary>
-      <ul id="decayList"></ul>
-    </details>
+      <!-- ===================== HOME ===================== -->
+      <div id="homePage" class="page">
 
-    <!-- personalisation: the user says when the air feels bad, and the levels adapt if it's significant -->
-    <h2>Personalisation</h2>
-    <p>Press the device's button, or this button, whenever the air feels bad to you.</p>
-    <button id="feedbackButton">Air feels bad</button>
-    <button id="resetButton">Reset personalisation</button>
-    <p id="feedbackStatus"></p>
-    <p id="personalSummary">Loading...</p>
-    <table id="personalTable"></table>
+        <!-- air status: the overall state in a ring that matches the device's light, then each value -->
+        <section class="card hero">
+          <div id="statusRing" class="ring">
+            <p id="statusHeadline" class="ring-text">Loading...</p>
+          </div>
+          <p id="statusDetail" class="detail"></p>
 
-    <!-- signal check: is 1 reading a second fast enough? -->
-    <h2>Signal check</h2>
-    <select id="signalMetric">
-      <option value="co2">CO2</option>
-      <option value="pm25">PM2.5</option>
-      <option value="pm10">PM10</option>
-      <option value="temp">Temperature</option>
-      <option value="rh">Humidity</option>
-      <option value="voc">VOC index</option>
-    </select>
-    <input id="signalDay" type="date">
-    <button id="signalButton">Run check</button>
-    <p id="signalSummary">Choose a value and press Run check (leave the date empty for the latest full day).</p>
-    <div class="chartBox"><canvas id="psdChart"></canvas></div>
-    <div class="chartBox"><canvas id="acfChart"></canvas></div>
+          <!-- the user's feedback, which personalises the warning levels -->
+          <button id="feedbackButton" class="feels-bad">The air feels bad</button>
+          <p id="feedbackStatus" class="small-text"></p>
+          <p id="feedbackShort" class="small-text muted"></p>
+        </section>
 
-    <!-- indoor vs outdoor: how much outdoor air affects the room -->
-    <h2>Indoor vs outdoor</h2>
-    <select id="ioMetric">
-      <option value="pm25">PM2.5</option>
-      <option value="pm10">PM10</option>
-      <option value="temp">Temperature</option>
-      <option value="rh">Humidity</option>
-    </select>
-    <button id="ioButton">Compare</button>
-    <p id="ioSummary">Choose a value and press Compare (uses the last 30 days).</p>
-    <div class="chartBox"><canvas id="ioScatter"></canvas></div>
-    <div class="chartBox"><canvas id="ioCross"></canvas></div>
+        <section class="card">
+          <h2>Right now</h2>
+          <div id="statusTiles" class="tiles"></div>
+        </section>
 
-    <!-- patterns: time of day, weekdays vs weekends, and correlations between values -->
-    <h2>Patterns</h2>
-    <select id="patternMetric">
-      <option value="co2">CO2</option>
-      <option value="pm25">PM2.5</option>
-      <option value="pm10">PM10</option>
-      <option value="temp">Temperature</option>
-      <option value="rh">Humidity</option>
-      <option value="voc">VOC index</option>
-      <option value="nox">NOx index</option>
-    </select>
-    <button id="patternButton">Show patterns</button>
-    <p id="patternSummary">Choose a value and press Show patterns (uses the last 30 days).</p>
-    <div class="chartBox"><canvas id="profileChart"></canvas></div>
-    <table id="corrTable"></table>
+        <!-- history graph -->
+        <section class="card">
+          <h2>History</h2>
+          <div id="rangeButtons" class="chips">
+            <button data-hours="1">1 h</button>
+            <button data-hours="12" class="active">12 h</button>
+            <button data-hours="24">24 h</button>
+            <button data-hours="168">7 days</button>
+          </div>
+          <div class="row">
+            <select id="metricSelect">
+              <option value="co2">CO2 (ppm)</option>
+              <option value="pm25">PM2.5 (µg/m³)</option>
+              <option value="pm10">PM10 (µg/m³)</option>
+              <option value="pm1">PM1 (µg/m³)</option>
+              <option value="temp">Temperature (°C)</option>
+              <option value="rh">Humidity (%)</option>
+              <option value="pressure">Pressure (hPa)</option>
+              <option value="voc">VOC index</option>
+              <option value="nox">NOx index</option>
+            </select>
+            <label class="check"><input id="showOutdoorInput" type="checkbox" checked> Outdoor line</label>
+          </div>
+          <div class="chartBox"><canvas id="historyChart"></canvas></div>
+          <p id="historyStatus" class="small-text muted"></p>
+          <p id="outdoorNow" class="small-text muted">Outdoor: loading...</p>
+          <details>
+            <summary>Labels in this period</summary>
+            <ul id="contextList" class="plain-list"></ul>
+          </details>
+        </section>
 
-    <!-- latest reading -->
-    <h2>Latest reading</h2>
-    <pre id="output">No readings yet</pre>
+        <!-- context: tap whenever the situation changes -->
+        <section class="card">
+          <h2>What's happening?</h2>
+          <div id="contextButtons" class="chips"></div>
+          <input id="noteInput" type="text" placeholder="Optional note, e.g. door open, AC on high">
+          <p id="contextStatus" class="small-text muted">Current: not set</p>
+        </section>
+      </div>
+
+      <!-- ===================== RESEARCH ===================== -->
+      <div id="researchPage" class="page" hidden>
+        <p class="intro">The analysis behind Yokaze. Each section runs when you ask it to.</p>
+
+        <!-- personalisation: the hypothesis test behind the user's personal levels -->
+        <section class="card">
+          <h2>Personalisation</h2>
+          <p id="personalSummary" class="small-text">Loading...</p>
+          <div class="table-wrap"><table id="personalTable"></table></div>
+          <button id="resetButton" class="ghost">Reset personalisation</button>
+        </section>
+
+        <!-- ventilation: the CO2 decays the room's time constant comes from -->
+        <section class="card">
+          <h2>Ventilation</h2>
+          <details>
+            <summary id="decaySummary">How the time to clear is calculated</summary>
+            <ul id="decayList" class="plain-list"></ul>
+          </details>
+        </section>
+
+        <!-- signal check: is 1 reading a second fast enough? -->
+        <section class="card">
+          <h2>Signal check</h2>
+          <div class="row">
+            <select id="signalMetric">
+              <option value="co2">CO2</option>
+              <option value="pm25">PM2.5</option>
+              <option value="pm10">PM10</option>
+              <option value="temp">Temperature</option>
+              <option value="rh">Humidity</option>
+              <option value="voc">VOC index</option>
+            </select>
+            <input id="signalDay" type="date">
+            <button id="signalButton" class="primary">Run check</button>
+          </div>
+          <p id="signalSummary" class="small-text muted">Is one reading a second fast enough? Leave the date empty for the latest full day.</p>
+          <div id="signalCharts" hidden>
+            <div class="chartBox"><canvas id="psdChart"></canvas></div>
+            <div class="chartBox"><canvas id="acfChart"></canvas></div>
+          </div>
+        </section>
+
+        <!-- indoor vs outdoor: how much outdoor air affects the room -->
+        <section class="card">
+          <h2>Indoor vs outdoor</h2>
+          <div class="row">
+            <select id="ioMetric">
+              <option value="pm25">PM2.5</option>
+              <option value="pm10">PM10</option>
+              <option value="temp">Temperature</option>
+              <option value="rh">Humidity</option>
+              <option value="pressure">Pressure (data check)</option>
+            </select>
+            <button id="ioButton" class="primary">Compare</button>
+          </div>
+          <p id="ioSummary" class="small-text muted">How much does outdoor air affect the room? Uses the last 30 days.</p>
+          <div id="ioCharts" hidden>
+            <div class="chartBox"><canvas id="ioScatter"></canvas></div>
+            <div class="chartBox"><canvas id="ioCross"></canvas></div>
+          </div>
+        </section>
+
+        <!-- patterns: time of day, weekdays vs weekends, and correlations between values -->
+        <section class="card">
+          <h2>Patterns</h2>
+          <div class="row">
+            <select id="patternMetric">
+              <option value="co2">CO2</option>
+              <option value="pm25">PM2.5</option>
+              <option value="pm10">PM10</option>
+              <option value="temp">Temperature</option>
+              <option value="rh">Humidity</option>
+              <option value="pressure">Pressure</option>
+              <option value="voc">VOC index</option>
+              <option value="nox">NOx index</option>
+            </select>
+            <button id="patternButton" class="primary">Show patterns</button>
+          </div>
+          <p id="patternSummary" class="small-text muted">Does the air change with the time of day? Uses the last 30 days.</p>
+          <div id="patternCharts" hidden>
+            <div class="chartBox"><canvas id="profileChart"></canvas></div>
+            <div class="table-wrap"><table id="corrTable"></table></div>
+            <p id="partialNote" class="small-text muted"></p>
+          </div>
+        </section>
+
+        <!-- latest reading, exactly as it arrived -->
+        <section class="card">
+          <details>
+            <summary>Latest reading (raw)</summary>
+            <pre id="output">No readings yet</pre>
+          </details>
+        </section>
+      </div>
+    </main>
+
+    <!-- bottom bar: switches between the two pages -->
+    <nav class="bottom-bar">
+      <button id="navHome" class="nav active">Home</button>
+      <button id="navResearch" class="nav">Research</button>
+    </nav>
   </section>
 </body>
 </html>

@@ -25,9 +25,14 @@ METRICS = ["pm1", "pm25", "pm10", "co2", "temp", "rh", "pressure", "voc", "nox"]
 
 #_________________Loading______________________
 
+# opens the database; every part of the cloud code connects through this one function
+# (timeout=30: wait if subscriber.py is writing at that moment, instead of failing)
+def connect(db_path=DB_PATH):
+    return sqlite3.connect(db_path, timeout=30)
+
 # load 1-minute averages since a given time; the database does the averaging, so it stays fast
 def load_minutes(db_path=DB_PATH, since=0):
-    db = sqlite3.connect(db_path, timeout=30)
+    db = connect(db_path)
     averages = ", ".join(f"AVG({m}) AS {m}" for m in METRICS)
     df = pd.read_sql(
         f"SELECT (timestamp / 60) * 60 AS t, {averages} FROM readings "
@@ -41,7 +46,7 @@ def load_minutes(db_path=DB_PATH, since=0):
 
 # load the user's "air feels bad" presses since the last reset, as a list of timestamps
 def load_feedback(db_path=DB_PATH):
-    db = sqlite3.connect(db_path, timeout=30)
+    db = connect(db_path)
     rows = db.execute(
         "SELECT timestamp FROM context WHERE context = ? AND timestamp > "
         "(SELECT COALESCE(MAX(timestamp), 0) FROM context WHERE context = ?) ORDER BY timestamp",
@@ -107,8 +112,11 @@ def signal_check(raw, per_minute):
 # uses hour-to-hour changes, because Granger's test needs data without long-term drift
 def granger(df, x, y, max_lag=6):
     changes = df[[y, x]].diff().dropna()               # column order: the one predicted first
-    with contextlib.redirect_stdout(io.StringIO()):    # some statsmodels versions print every step
-        results = grangercausalitytests(changes, maxlag=max_lag)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):    # some statsmodels versions print every step
+            results = grangercausalitytests(changes, maxlag=max_lag)
+    except Exception:
+        return None                                    # the test can't be computed (e.g. one series predicts the other perfectly)
     return [float(results[lag][0]["ssr_ftest"][1]) for lag in range(1, max_lag + 1)]
 
 # compares one indoor value with the same value outdoors, hour by hour
@@ -121,6 +129,8 @@ def indoor_outdoor(indoor, outdoor, max_lag=12):
     return {
         "hours": len(both),
         "ratio": float((both["indoor"] / both["outdoor"]).median()),   # typical indoor / outdoor
+        "difference": float((both["indoor"] - both["outdoor"]).median()),   # typical indoor - outdoor
+        "difference_spread": float((both["indoor"] - both["outdoor"]).std()),   # how much that difference varies
         "correlation": float(cross[0]),
         "cross_lags_h": list(range(max_lag + 1)),
         "cross": [float(c) for c in cross],
@@ -135,7 +145,7 @@ def indoor_outdoor(indoor, outdoor, max_lag=12):
 
 # the four parts of the day used for the time-of-day comparison
 DAY_PARTS = ["night", "morning", "afternoon", "evening"]   # 0-6, 6-12, 12-18, 18-24 h
-PATTERN_METRICS = ["pm25", "pm10", "co2", "temp", "rh", "voc", "nox"]
+PATTERN_METRICS = ["pm25", "pm10", "co2", "temp", "rh", "pressure", "voc", "nox"]
 
 # patterns over the day and between measurements; hourly is a table of hourly averages
 def patterns(hourly, metric):
@@ -154,6 +164,11 @@ def patterns(hourly, metric):
     weekend = values.index.dayofweek >= 5
     corr = hourly[PATTERN_METRICS].corr()        # how strongly each pair moves together (-1 to +1)
 
+    # is the particle-humidity link just occupancy? Partial correlation of PM2.5 and humidity with CO2
+    # (a sign someone is in the room) held constant: r_xy.z = (r_xy - r_xz r_yz) / sqrt((1 - r_xz^2)(1 - r_yz^2))
+    r_xy, r_xz, r_yz = corr.loc["pm25", "rh"], corr.loc["pm25", "co2"], corr.loc["rh", "co2"]
+    pm_rh_partial = (r_xy - r_xz * r_yz) / np.sqrt((1 - r_xz ** 2) * (1 - r_yz ** 2))
+
     return {
         "hours_used": len(values),
         "profile_hour": [int(h) for h in profile.index],
@@ -168,7 +183,10 @@ def patterns(hourly, metric):
         "weekday_mean": float(values[~weekend].mean()),
         "weekend_mean": float(values[weekend].mean()),
         "corr_names": PATTERN_METRICS,
-        "corr": [[round(float(c), 2) for c in row] for row in corr.values],
+        # a value that never changes has no correlation (NaN), sent as null
+        "corr": [[round(float(c), 2) if pd.notna(c) else None for c in row] for row in corr.values],
+        "pm_rh": round(float(r_xy), 2) if pd.notna(r_xy) else None,
+        "pm_rh_without_co2": round(float(pm_rh_partial), 2) if pd.notna(pm_rh_partial) else None,
     }
 
 #_________________Ventilation__________________

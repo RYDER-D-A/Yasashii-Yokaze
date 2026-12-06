@@ -4,9 +4,6 @@ const patternSummary = document.getElementById("patternSummary");
 const corrTable      = document.getElementById("corrTable");
 let profileChart = null;   // the hour-of-day graph, once drawn
 
-// short names for the correlation table
-const SHORT_NAMES = { pm25: "PM2.5", pm10: "PM10", co2: "CO2", temp: "Temp", rh: "RH", voc: "VOC", nox: "NOx" };
-
 // shows an hour as "08:00"
 function hourText(hour) {
   return String(hour).padStart(2, "0") + ":00";
@@ -32,13 +29,15 @@ async function runPatterns() {
       "time of day explains " + Math.round(r.eta2 * 100) + "% of the variation. " +
       "Weekdays average " + r.weekday_mean.toFixed(1) + ", weekends " + r.weekend_mean.toFixed(1) + ".";
 
+    document.getElementById("patternCharts").hidden = false;   // graph and table appear once there is a result
+
     // average for each hour of the day
     if (profileChart) profileChart.destroy();
     profileChart = new Chart(document.getElementById("profileChart"), {
       type: "bar",
       data: {
         labels: r.profile_hour.map(hourText),
-        datasets: [{ label: name, data: r.profile }]
+        datasets: [{ label: name, data: r.profile, backgroundColor: CHART_BLUE }]
       },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
@@ -47,28 +46,38 @@ async function runPatterns() {
       }
     });
 
-    // correlation table: blue for values that rise together, red for opposite
+    // dust and humidity: how much of their link is just someone being in the room (CO2)?
+    document.getElementById("partialNote").textContent = r.pm_rh === null ? "" :
+      "PM2.5 and humidity: correlation " + r.pm_rh.toFixed(2) + "; with CO2 (someone in the room) held constant, " +
+      r.pm_rh_without_co2.toFixed(2) + " (partial correlation).";
+
+    // correlation table: blue for values that rise together, pink for opposite
     corrTable.innerHTML = "";
     const header = document.createElement("tr");
     header.appendChild(document.createElement("td"));
     for (const key of r.corr_names) {
       const cell = document.createElement("td");
-      cell.textContent = SHORT_NAMES[key];
+      cell.textContent = METRIC_INFO[key].short;
       header.appendChild(cell);
     }
     corrTable.appendChild(header);
     r.corr.forEach((row, i) => {
       const tr = document.createElement("tr");
       const label = document.createElement("td");
-      label.textContent = SHORT_NAMES[r.corr_names[i]];
+      label.textContent = METRIC_INFO[r.corr_names[i]].short;
       tr.appendChild(label);
       for (const value of row) {
         const cell = document.createElement("td");
+        if (value === null) {               // a value that never changed: no correlation to show
+          cell.textContent = "–";
+          tr.appendChild(cell);
+          continue;
+        }
         cell.textContent = value.toFixed(2);
         const strength = Math.abs(value) * 0.6;   // stronger correlation = stronger colour
         cell.style.background = value >= 0
-          ? "rgba(43, 108, 176, " + strength + ")"
-          : "rgba(197, 48, 48, " + strength + ")";
+          ? "rgba(91, 127, 214, " + strength + ")"     // blue
+          : "rgba(217, 112, 156, " + strength + ")";   // pink
         tr.appendChild(cell);
       }
       corrTable.appendChild(tr);

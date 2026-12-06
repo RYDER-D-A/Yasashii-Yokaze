@@ -1,126 +1,347 @@
-/* Yokaze web app styles: a simple single column that works on a phone */
+/* Yokaze web app styles.
+   Layout based on Awair's app: one large status at the top, then each measurement, then history.
+   Colours: a pink-to-blue dusk gradient ("yasashii yokaze" means "gentle night breeze").
+   The status colours (green, amber, red) are kept separate from the pink and blue, and match
+   the device's light, so pink is never used to mean "poor air". */
 
-/* overall page */
+:root {
+  --pink: #f3c4d8;
+  --lilac: #d9cdf3;
+  --blue: #b7d0f5;
+  --accent: #5b7fd6;         /* buttons and links */
+  --accent-pink: #d9709c;    /* the "air feels bad" button and the outdoor line */
+  --ink: #1f2a44;            /* main text */
+  --muted: #66708a;          /* secondary text */
+  --card: rgba(255, 255, 255, 0.86);
+  --line: #e6e3f0;
+  --good: #2f9e6e;
+  --warn: #e09a1a;
+  --poor: #d64545;
+}
+
+* { box-sizing: border-box; }
+
+/* anything marked hidden stays hidden, even if it has a display style below */
+[hidden] { display: none !important; }
+
+html { background: var(--blue); }
+
 body {
-  font-family: system-ui, sans-serif;
-  max-width: 600px;
-  margin: 0 auto;
+  margin: 0;
+  font-family: "Nunito Sans", system-ui, sans-serif;
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--pink) 0%, var(--lilac) 45%, var(--blue) 100%);
+  min-height: 100vh;
+}
+
+h1, h2, .ring-text, .tile-value {
+  font-family: "Zen Maru Gothic", "Nunito Sans", sans-serif;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 12px;
+}
+
+.brand {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- login ---------- */
+.login {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 16px;
 }
-
-/* all buttons */
-button {
-  font-size: 1rem;
-  padding: 12px 20px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-}
-
-/* the reading display */
-pre {
-  background: #f2f2f2;
-  padding: 12px;
-  border-radius: 8px;
-}
-
-/* login boxes */
-input[type="text"], input[type="password"] {
-  display: block;
+.login-card {
   width: 100%;
-  box-sizing: border-box;
-  font-size: 1rem;
-  padding: 10px;
-  margin-bottom: 10px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
+  max-width: 360px;
+  background: var(--card);
+  border-radius: 24px;
+  padding: 28px 24px;
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(31, 42, 68, 0.12);
+}
+.tagline {
+  margin: 4px 0 20px;
+  color: var(--muted);
 }
 
-label {
-  display: block;
-  margin-bottom: 12px;
+/* ---------- header and pages ---------- */
+.top {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 16px 16px 4px;
 }
-
-/* context buttons */
-#contextButtons {
+.top-row {
   display: flex;
-  flex-wrap: wrap;   /* wrap onto new lines on narrow phone screens */
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+main {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 16px 96px;     /* room at the bottom for the bottom bar */
+}
+.intro {
+  color: var(--muted);
+  margin: 4px 4px 12px;
 }
 
-/* the currently selected context */
-button.active {
-  background: #2b6cb0;
+.card {
+  background: var(--card);
+  border-radius: 20px;
+  padding: 18px;
+  margin-bottom: 14px;
+  box-shadow: 0 6px 20px rgba(31, 42, 68, 0.08);
+}
+
+/* ---------- the status ring (matches the NeoPixel ring on the device) ---------- */
+.hero {
+  text-align: center;
+}
+.ring {
+  width: 190px;
+  height: 190px;
+  margin: 4px auto 12px;
+  border-radius: 50%;
+  border: 14px solid #c9cfe0;          /* grey until the first result */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  transition: border-color 0.4s;
+}
+.ring.status-normal   { border-color: var(--good); }
+.ring.status-elevated { border-color: var(--warn); }
+.ring.status-poor     { border-color: var(--poor); }
+.ring-text {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.detail {
+  color: var(--muted);
+  margin: 0 0 14px;
+}
+
+/* ---------- measurement tiles ---------- */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.tile {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: white;
+}
+.tile-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot.status-normal   { background: var(--good); }
+.dot.status-elevated { background: var(--warn); }
+.dot.status-poor     { background: var(--poor); }
+.tile-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 4px 0 2px;
+}
+.tile-unit {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.tile-reason {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* status colours used in text */
+.status-normal   { color: var(--good); }
+.status-elevated { color: var(--warn); }
+.status-poor     { color: var(--poor); }
+
+/* ---------- buttons, chips and inputs ---------- */
+button {
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+button.ghost {
+  background: transparent;
+}
+button.small {
+  padding: 6px 12px;
+  font-size: 0.85rem;
+}
+button.wide {
+  width: 100%;
+}
+button.feels-bad {
+  background: var(--accent-pink);
+  border-color: var(--accent-pink);
+  color: white;
+  font-weight: 700;
+  padding: 12px 24px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;            /* wraps onto new lines on narrow phone screens */
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.chips button.active {
+  background: var(--accent);
+  border-color: var(--accent);
   color: white;
 }
 
-/* range buttons above the graph */
-#rangeButtons {
+.pill {
+  font-size: 0.8rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--muted);
+}
+
+.row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 10px;
 }
 
-/* the metric dropdown */
-select {
-  font-size: 1rem;
-  padding: 8px;
-  border-radius: 8px;
+input[type="text"], input[type="password"], input[type="date"], select {
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  color: var(--ink);
+}
+input[type="text"], input[type="password"] {
+  display: block;
+  width: 100%;
   margin-bottom: 10px;
 }
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+  margin-bottom: 12px;
+}
+.row label.check {
+  margin-bottom: 0;
+}
 
-/* the graph needs a box with a fixed height to fill */
+/* ---------- text ---------- */
+.small-text { font-size: 0.88rem; }
+.muted      { color: var(--muted); }
+.message    { color: var(--poor); min-height: 1em; }
+
+details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.9rem;
+  margin-top: 6px;
+}
+.plain-list {
+  padding-left: 18px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+pre {
+  background: #f6f5fb;
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 0.8rem;
+  overflow-x: auto;
+}
+
+/* ---------- graphs and tables ---------- */
 .chartBox {
   position: relative;
-  height: 260px;
+  height: 240px;              /* Chart.js needs a box with a fixed height to fill */
+  margin-bottom: 8px;
 }
-
-/* context labels under the graph */
-#contextList {
-  padding-left: 18px;
-  font-size: 0.9rem;
-}
-
-/* air status colours */
-.status-normal   { color: #2f855a; font-weight: bold; }
-.status-elevated { color: #b7791f; font-weight: bold; }
-.status-poor     { color: #c53030; font-weight: bold; }
-
-/* air status table */
-#statusTable {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
+.table-wrap {
+  overflow-x: auto;           /* wide tables scroll sideways on a phone instead of squashing */
   margin-bottom: 10px;
 }
-#statusTable td {
-  padding: 6px 4px;
-  border-bottom: 1px solid #e2e2e2;
-}
-
-/* correlation table */
-#corrTable {
+#corrTable, #personalTable {
   border-collapse: collapse;
-  font-size: 0.85rem;
-  margin-top: 12px;
+  font-size: 0.82rem;
 }
 #corrTable td {
   padding: 6px;
   text-align: center;
-  border: 1px solid #e2e2e2;
+  border: 1px solid var(--line);
   min-width: 44px;
 }
-
-/* personalisation table */
-#personalTable {
-  border-collapse: collapse;
-  font-size: 0.85rem;
-  margin-top: 12px;
-}
-#personalTable th,
-#personalTable td {
-  padding: 6px;
+#personalTable th, #personalTable td {
+  padding: 6px 8px;
   text-align: left;
-  border: 1px solid #e2e2e2;
+  border: 1px solid var(--line);
+  white-space: nowrap;        /* one line per value; the table scrolls sideways instead */
+}
+
+/* ---------- bottom bar ---------- */
+.bottom-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(31, 42, 68, 0.18);
+}
+.bottom-bar .nav {
+  border: none;
+  background: transparent;
+  padding: 10px 22px;
+}
+.bottom-bar .nav.active {
+  background: var(--accent);
+  color: white;
 }

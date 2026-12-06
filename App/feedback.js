@@ -4,22 +4,16 @@ const FEEDBACK_LABEL = "Feels bad";                // must match FEEDBACK_LABEL 
 const RESET_LABEL    = "Reset personalisation";    // must match RESET_LABEL in analysis.py
 
 const personalSummary = document.getElementById("personalSummary");
+const feedbackShort   = document.getElementById("feedbackShort");   // one line on the Home page
 const personalTable   = document.getElementById("personalTable");
 const feedbackStatus  = document.getElementById("feedbackStatus");
 
 let limitsChar = null;         // where personal levels are written on the device (its time slot), once connected
 let waitingFeedback = [];      // presses that couldn't be sent because the cloud was offline
 
-const PERSONAL_NAMES = {
-  co2:  { name: "CO2",       unit: "ppm" },
-  pm25: { name: "PM2.5",     unit: "µg/m³" },
-  pm10: { name: "PM10",      unit: "µg/m³" },
-  voc:  { name: "VOC index", unit: "" }
-};
-
 // shows a value with its unit, e.g. "780 ppm"
 function withUnit(metric, value) {
-  const unit = PERSONAL_NAMES[metric].unit;
+  const unit = METRIC_INFO[metric].unit;   // METRIC_INFO is in main.js
   return value + (unit ? " " + unit : "");
 }
 
@@ -89,11 +83,19 @@ async function loadPersonal() {
   }
   current += ". ";
 
+  // the short version for the Home page; the full test results are on the Research page
+  const learnedShort = Object.keys(p.limits).map(m => METRIC_INFO[m].name + " " + withUnit(m, p.limits[m]));
+  feedbackShort.textContent = (p.current_presses ? "Presses in the current event: " + p.current_presses + ". " : "") +
+    (p.events < p.min_presses
+      ? p.events + " of " + p.min_presses + " events needed to personalise."
+      : (learnedShort.length ? "Your warning levels: " + learnedShort.join(", ") + "."
+                             : p.events + " events so far; no levels changed yet."));
+
   if (p.events < p.min_presses) {
     personalSummary.textContent = p.events + " event(s) since the last reset (presses within 30 minutes count as one). " +
       current + "At least " + p.min_presses + " events are needed before anything can be tested, so the usual levels are used.";
   } else {
-    const learned = Object.keys(p.limits).map(m => PERSONAL_NAMES[m].name + " at " + withUnit(m, p.limits[m]));
+    const learned = Object.keys(p.limits).map(m => METRIC_INFO[m].name + " at " + withUnit(m, p.limits[m]));
     personalSummary.textContent = p.events + " event(s) since the last reset. " + current +
       "A value only changes if the air before your presses was significantly worse than normal " +
       "(one-sided Mann-Whitney U test, p < " + p.alpha.toFixed(4) + " after correcting for testing 4 values), " +
@@ -126,7 +128,7 @@ async function loadPersonal() {
           withUnit(metric, test.median_at_press) + " (" + moves.join(", ") + ")"
         : "Significant, but already flagged at the usual level";
     }
-    const cells = [PERSONAL_NAMES[metric].name, test.presses, withUnit(metric, test.median_at_press),
+    const cells = [METRIC_INFO[metric].name, test.presses, withUnit(metric, test.median_at_press),
                    withUnit(metric, test.median_normal), test.p.toExponential(1),
                    Math.round(test.prob_higher * 100) + "%", result];
     const row = document.createElement("tr");

@@ -35,6 +35,7 @@ async function runSignalCheck() {
       text += " Correlation with the same time a day earlier: " + r.acf_24h.toFixed(2) + ".";
     }
     signalSummary.textContent = text;
+    document.getElementById("signalCharts").hidden = false;   // graphs appear once there is a result
 
     // power spectral density, on log scales
     if (psdChart) psdChart.destroy();
@@ -43,7 +44,7 @@ async function runSignalCheck() {
       data: { datasets: [{
         label: "Power spectral density",
         data: r.psd_freq_hz.map((f, i) => ({ x: f, y: r.psd_power[i] })),
-        showLine: true, pointRadius: 0, borderWidth: 2
+        showLine: true, pointRadius: 0, borderWidth: 2, borderColor: CHART_BLUE
       }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
@@ -61,7 +62,7 @@ async function runSignalCheck() {
       type: "line",
       data: {
         labels: r.acf_lag_min.map(m => (m / 60).toFixed(1)),
-        datasets: [{ label: "Autocorrelation", data: r.acf, pointRadius: 0, borderWidth: 2 }]
+        datasets: [{ label: "Autocorrelation", data: r.acf, pointRadius: 0, borderWidth: 2, borderColor: CHART_PINK }]
       },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,

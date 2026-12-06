@@ -6,6 +6,7 @@
 
 import hmac      # compares passwords safely
 import json      # turns the decay table into JSON
+import math      # checks a number is a real, finite number
 import os        # reads the password from the server's environment
 import sqlite3   # built-in database library
 import time      # current time, to work out "the last N hours"
@@ -17,13 +18,12 @@ from flask import Flask, jsonify, request   # Flask: turns Python functions into
 API_USER = "app"                            # same login as the app uses for the broker
 API_PASSWORD = os.environ["APP_PASSWORD"]   # set in the server's private secrets file
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readings.db")
 
 app = Flask(__name__)
 
-# opens the database; row_factory lets each row be turned into a dictionary
+# opens the database (through analysis.py); row_factory lets each row be turned into a dictionary
 def get_db():
-    db = sqlite3.connect(DB_PATH, timeout=30)
+    db = analysis.connect()
     db.row_factory = sqlite3.Row
     return db
 
@@ -32,6 +32,25 @@ db = get_db()
 db.execute("CREATE INDEX IF NOT EXISTS idx_readings_time ON readings(timestamp)")
 db.commit()
 db.close()
+
+# a request with a value that doesn't make sense (e.g. ?hours=abc) gets a clear 400 error,
+# instead of crashing with a 500 server error
+class BadInput(Exception):
+    pass
+
+@app.errorhandler(BadInput)
+def bad_input(error):
+    return jsonify({"error": str(error)}), 400
+
+# reads a number from the request, falling back to the default, and keeps it within a range
+def number_arg(name, default, lowest, highest):
+    try:
+        value = float(request.args.get(name, default))
+    except ValueError:
+        raise BadInput(f"{name} must be a number")
+    if not math.isfinite(value):
+        raise BadInput(f"{name} must be a number")
+    return min(max(value, lowest), highest)
 
 # runs before every request: rejects anyone without the right username and password
 @app.before_request
@@ -43,18 +62,10 @@ def check_login():
     if not ok:
         return jsonify({"error": "login required"}), 401
 
-# the newest reading
-@app.get("/api/latest")
-def latest():
-    db = get_db()
-    row = db.execute("SELECT * FROM readings ORDER BY timestamp DESC LIMIT 1").fetchone()
-    db.close()
-    return jsonify(dict(row) if row else {})
-
 # readings for the last N hours, averaged into chunks so there aren't too many points
 @app.get("/api/history")
 def history():
-    hours = min(float(request.args.get("hours", 12)), 24 * 31)   # at most a month at a time
+    hours = number_arg("hours", 12, 0.1, 24 * 31)   # at most a month at a time
     since = int(time.time() - hours * 3600)
 
     # choose the chunk size from the time range
@@ -85,7 +96,7 @@ def history():
 # context labels for the last N hours
 @app.get("/api/context")
 def context():
-    hours = min(float(request.args.get("hours", 12)), 24 * 31)
+    hours = number_arg("hours", 12, 0.1, 24 * 31)
     since = int(time.time() - hours * 3600)
     db = get_db()
     rows = db.execute(
@@ -97,7 +108,7 @@ def context():
 # outdoor air quality and weather (hourly, from Open-Meteo) for the last N hours
 @app.get("/api/outdoor")
 def outdoor():
-    hours = min(float(request.args.get("hours", 12)), 24 * 31)
+    hours = number_arg("hours", 12, 0.1, 24 * 31)
     since = int(time.time() - hours * 3600) - 3600   # one extra hour, so short ranges still get a value
     db = get_db()
     rows = db.execute(
@@ -112,7 +123,7 @@ calibration_cache = {"time": 0, "value": None}
 
 def get_calibration():
     if calibration_cache["value"] is None or time.time() - calibration_cache["time"] > 3600:
-        minutes = analysis.load_minutes(DB_PATH, since=int(time.time() - 14 * 86400))
+        minutes = analysis.load_minutes(since=int(time.time() - 14 * 86400))
         calibration_cache["value"] = analysis.calibrate(minutes)
         calibration_cache["time"] = time.time()
     return calibration_cache["value"]
@@ -122,7 +133,7 @@ def get_calibration():
 personal_cache = {"key": None, "value": None}
 
 def get_personal():
-    presses = analysis.load_feedback(DB_PATH)
+    presses = analysis.load_feedback()
     calibration = get_calibration()
     key = (tuple(presses), calibration_cache["time"])
     if personal_cache["key"] != key:
@@ -130,7 +141,7 @@ def get_personal():
         since = int(time.time() - 14 * 86400)
         if presses:
             since = max(min(since, presses[0] - 3600), int(time.time() - 60 * 86400))
-        minutes = analysis.load_minutes(DB_PATH, since=since)
+        minutes = analysis.load_minutes(since=since)
         personal_cache["value"] = analysis.personalise(minutes, presses, calibration)
         personal_cache["key"] = key
     return personal_cache["value"]
@@ -139,14 +150,14 @@ def get_personal():
 @app.get("/api/personal")
 def personal():
     result = dict(get_personal())
-    result.update(analysis.current_event(analysis.load_feedback(DB_PATH)))   # changes with the clock, so not cached
+    result.update(analysis.current_event(analysis.load_feedback()))   # changes with the clock, so not cached
     return jsonify(result)
 
 # how every measurement compares with guidelines, this room's history and the user's own levels, right now
 @app.get("/api/status")
 def status():
     calibration = analysis.apply_personal(get_calibration(), get_personal())
-    recent = analysis.load_minutes(DB_PATH, since=int(time.time()) - 3600)   # the last hour
+    recent = analysis.load_minutes(since=int(time.time()) - 3600)   # the last hour
     fresh = len(recent) > 0 and time.time() - recent.index[-1].timestamp() < 600   # data in the last 10 min
 
     tau = calibration["tau_min"]
@@ -163,13 +174,16 @@ def signal_check():
     metric = request.args.get("metric", "co2")
     if metric not in analysis.METRICS:
         return jsonify({"error": "unknown metric"}), 400   # only known column names reach the SQL
-    db = get_db()
-
     # the chosen day (UTC), or the latest day with nearly a full day of readings
     day = request.args.get("day")
     if day:
-        start = int(pd.Timestamp(day).timestamp())
-    else:
+        try:
+            start = int(pd.to_datetime(day, format="%Y-%m-%d").timestamp())   # only dates like 2026-11-10
+        except ValueError:
+            raise BadInput("day must be a date like 2026-11-10")
+
+    db = get_db()
+    if not day:
         row = db.execute(
             "SELECT timestamp / 86400 AS d FROM readings GROUP BY d "
             "HAVING COUNT(*) > 72000 ORDER BY d DESC LIMIT 1"
@@ -191,7 +205,7 @@ def signal_check():
 
     raw = pd.Series([r["value"] for r in rows],
                     index=pd.to_datetime([r["timestamp"] for r in rows], unit="s"), dtype=float)
-    week = analysis.load_minutes(DB_PATH, since=end - 7 * 86400)[metric]
+    week = analysis.load_minutes(since=end - 7 * 86400)[metric]
     week = week[:pd.to_datetime(end, unit="s")]   # the week up to the end of that day
 
     result = analysis.signal_check(raw, week)
@@ -202,12 +216,12 @@ def signal_check():
 @app.get("/api/indoor_outdoor")
 def indoor_outdoor():
     metric = request.args.get("metric", "pm25")
-    if metric not in ["pm25", "pm10", "temp", "rh"]:
+    if metric not in ["pm25", "pm10", "temp", "rh", "pressure"]:
         return jsonify({"error": "no outdoor data for that value"}), 400   # also keeps the SQL safe
-    days = min(float(request.args.get("days", 30)), 60)
+    days = number_arg("days", 30, 1, 60)
     since = int(time.time() - days * 86400)
 
-    indoor = analysis.load_minutes(DB_PATH, since=since)[metric].resample("1h").mean()   # hourly averages
+    indoor = analysis.load_minutes(since=since)[metric].resample("1h").mean()   # hourly averages
     db = get_db()
     rows = db.execute(
         f"SELECT timestamp, {metric} AS value FROM outdoor WHERE timestamp >= ? ORDER BY timestamp",
@@ -226,10 +240,10 @@ def indoor_outdoor():
 @app.get("/api/patterns")
 def patterns():
     metric = request.args.get("metric", "co2")
-    if metric not in ["pm25", "pm10", "co2", "temp", "rh", "voc", "nox"]:
+    if metric not in analysis.PATTERN_METRICS:
         return jsonify({"error": "unknown metric"}), 400
-    days = min(float(request.args.get("days", 30)), 60)
-    hourly = analysis.load_minutes(DB_PATH, since=int(time.time() - days * 86400)).resample("1h").mean()
+    days = number_arg("days", 30, 1, 60)
+    hourly = analysis.load_minutes(since=int(time.time() - days * 86400)).resample("1h").mean()
     hourly = hourly.dropna(how="all")   # drop hours with no readings at all
     if len(hourly) < 48:
         return jsonify({"error": "need at least 2 days of readings"}), 400

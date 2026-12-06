@@ -18,8 +18,27 @@ const CONTEXT_TOPIC = "yokaze-aidan/device1/context";
 // the situations you can label; edit this list to add or rename them
 const CONTEXTS = ["At desk", "Sleeping", "Cooking", "Lecture", "Commute", "Outdoors", "Room empty", "Other"];
 
+// every measurement's name, short name and unit, shared by all the app's sections
+const METRIC_INFO = {
+  pm1:      { name: "PM1",         short: "PM1",   unit: "µg/m³" },
+  pm25:     { name: "PM2.5",       short: "PM2.5", unit: "µg/m³" },
+  pm10:     { name: "PM10",        short: "PM10",  unit: "µg/m³" },
+  co2:      { name: "CO2",         short: "CO2",   unit: "ppm" },
+  temp:     { name: "Temperature", short: "Temp",  unit: "°C" },
+  rh:       { name: "Humidity",    short: "RH",    unit: "%" },
+  pressure: { name: "Pressure",    short: "Pres.", unit: "hPa" },
+  voc:      { name: "VOC index",   short: "VOC",   unit: "" },
+  nox:      { name: "NOx index",   short: "NOx",   unit: "" }
+};
+
 // device values that Open-Meteo also provides, so they can be compared on the graph
 const OUTDOOR_MATCH = { pm25: "pm25", pm10: "pm10", temp: "temp", rh: "rh", pressure: "pressure" };
+
+// colours for the graphs, matching default.css
+const CHART_BLUE = "#5b7fd6";
+const CHART_PINK = "#d9709c";
+Chart.defaults.font.family = "Nunito Sans, system-ui, sans-serif";
+Chart.defaults.color = "#66708a";
 
 // the parts of the page this file updates
 const loginSection     = document.getElementById("loginSection");
@@ -29,6 +48,7 @@ const passwordInput    = document.getElementById("passwordInput");
 const rememberInput    = document.getElementById("rememberInput");
 const loginMessage     = document.getElementById("loginMessage");
 const statusText       = document.getElementById("status");
+const connectButton    = document.getElementById("connectButton");
 const cloudStatus      = document.getElementById("cloudStatus");
 const contextButtons   = document.getElementById("contextButtons");
 const noteInput        = document.getElementById("noteInput");
@@ -231,6 +251,7 @@ async function loadHistory() {
     const datasets = [{
       label: "Indoor (Yokaze)",
       data: values,
+      borderColor: CHART_BLUE,
       pointRadius: 0,    // no dots, just the line
       borderWidth: 2,
       spanGaps: false    // leave gaps where data is missing
@@ -239,6 +260,7 @@ async function loadHistory() {
       datasets.push({
         label: "Outdoor (modelled, hourly)",
         data: outdoorValues,
+        borderColor: CHART_PINK,
         pointRadius: 0,
         borderWidth: 2,
         borderDash: [6, 4],   // dashed, so it's clearly a different kind of data
@@ -346,13 +368,30 @@ if (savedContext) {
   highlightContext(savedContext);
 }
 
+//_________________Pages________________________
+// the bottom bar switches between Home (everyday use) and Research (the analysis)
+const pages = { home: document.getElementById("homePage"), research: document.getElementById("researchPage") };
+const navButtons = { home: document.getElementById("navHome"), research: document.getElementById("navResearch") };
+
+function showPage(name) {
+  for (const key in pages) {
+    pages[key].hidden = key !== name;
+    navButtons[key].classList.toggle("active", key === name);
+  }
+  localStorage.setItem("yokazePage", name);   // open on the same page next time
+  window.scrollTo(0, 0);
+}
+navButtons.home.addEventListener("click", () => showPage("home"));
+navButtons.research.addEventListener("click", () => showPage("research"));
+showPage(localStorage.getItem("yokazePage") === "research" ? "research" : "home");
+
 //_________________Device (Bluetooth)___________
 // run connect() when the button is clicked
-document.getElementById("connectButton").addEventListener("click", connect);
+connectButton.addEventListener("click", connect);
 
 async function connect() {
   try {
-    statusText.textContent = "Searching...";
+    statusText.textContent = "Device: searching...";
 
     // ask the browser to find a device offering our service (shows a picker)
     const device = await navigator.bluetooth.requestDevice({
@@ -362,7 +401,9 @@ async function connect() {
     // update the page if the device disconnects
     device.addEventListener("gattserverdisconnected", () => {
       deviceConnected = false;
-      statusText.textContent = "Disconnected (showing cloud readings)";
+      statusText.textContent = "Device: disconnected (showing cloud readings)";
+      connectButton.disabled = false;
+      connectButton.textContent = "Connect to device";
     });
 
     const server  = await device.gatt.connect();                   // connect to the device
@@ -381,9 +422,11 @@ async function connect() {
     await setupFeedback(service);   // button presses from the device, and personal levels to it (feedback.js)
 
     deviceConnected = true;
-    statusText.textContent = "Connected to device";
+    statusText.textContent = "Device: connected";
+    connectButton.disabled = true;
+    connectButton.textContent = "Device connected";
   } catch (error) {
-    statusText.textContent = "Error: " + error.message;
+    statusText.textContent = "Device: " + error.message;
   }
 }
 
