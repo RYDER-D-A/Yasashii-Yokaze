@@ -1,0 +1,14 @@
+yokaze.spaincentral.cloudapp.azure.com {
+    handle /mqtt* {
+        reverse_proxy 127.0.0.1:9001
+    }
+
+    handle /api/* {
+        reverse_proxy 127.0.0.1:5000
+    }
+
+    handle {
+        root * /var/www/yokaze/App
+        file_server
+    }
+}

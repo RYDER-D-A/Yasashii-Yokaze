@@ -1,0 +1,15 @@
+[Unit]
+Description=Yokaze API (serves data to the app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=aidan
+WorkingDirectory=/home/aidan/yokaze
+EnvironmentFile=/home/aidan/yokaze/secrets.env
+ExecStart=/home/aidan/yokaze/venv/bin/gunicorn --bind 127.0.0.1:5000 --workers 2 api:app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

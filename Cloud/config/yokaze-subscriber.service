@@ -1,0 +1,16 @@
+[Unit]
+Description=Yokaze MQTT subscriber (saves readings to the database)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+User=aidan
+WorkingDirectory=/home/aidan/yokaze
+EnvironmentFile=/home/aidan/yokaze/secrets.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/aidan/yokaze/venv/bin/python /home/aidan/yokaze/subscriber.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
